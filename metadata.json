@@ -1,0 +1,6 @@
+{
+  "name": "SK KOUZINA — Devis & Chiffrage Sur Mesure",
+  "description": "Application professionnelle de chiffrage et devis sur mesure pour cuisines et dressings — SK KOUZINA, Ain Chock, Casablanca.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

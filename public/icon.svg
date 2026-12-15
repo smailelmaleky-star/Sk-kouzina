@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="96" fill="#141311"/>
+  <rect x="28" y="28" width="456" height="456" rx="76" stroke="#C49A5C" stroke-opacity="0.35" stroke-width="6"/>
+  <!-- Architectural Upper & Base Kitchen Cabinetry Silhouette -->
+  <rect x="104" y="108" width="304" height="196" rx="16" stroke="#C49A5C" stroke-width="14"/>
+  <line x1="256" y1="108" x2="256" y2="304" stroke="#C49A5C" stroke-width="10"/>
+  <!-- Integrated Vertical Handles -->
+  <line x1="224" y1="164" x2="224" y2="224" stroke="#F5F3EE" stroke-width="12" stroke-linecap="round"/>
+  <line x1="288" y1="164" x2="288" y2="224" stroke="#F5F3EE" stroke-width="12" stroke-linecap="round"/>
+  <!-- Marble Countertop Slab -->
+  <rect x="84" y="324" width="344" height="22" rx="9" fill="#C49A5C"/>
+  <!-- Geometric SK Monogram (pure vector paths) -->
+  <!-- S -->
+  <path d="M226 376 H184 C174 376 168 382 168 390 C168 398 174 404 184 404 H212 C222 404 228 410 228 419 C228 428 222 434 212 434 H168" stroke="#F5F3EE" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- K -->
+  <path d="M276 376 V434 M324 376 L280 406 L326 434" stroke="#F5F3EE" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
