@@ -18,8 +18,10 @@ export const STORAGE_KEYS = {
 export const CAISSON_CATEGORY_LABELS: Record<CaissonCategory, string> = {
   caissons_bas: 'Caissons Bas (Cuisine)',
   caissons_hauts: 'Caissons Hauts (Cuisine)',
-  colonnes: 'Colonnes & Niches',
-  dressing: 'Dressing & Placards',
+  colonnes: 'Colonnes & Rangements',
+  dressing: 'Dressing',
+  placard: 'Placards',
+  niche: 'Niches & Étagères',
 };
 
 export const HINGE_TYPE_LABELS: Record<HingeType, string> = {
@@ -266,10 +268,35 @@ export function calculateDevisTotals(devis: DevisDocument, tariffs: TariffCatalo
   const tvaAmount = Math.round(totalClientNetHT * (devis.logistics.tvaPercent / 100));
   const totalClientTTC = totalClientNetHT + tvaAmount;
 
-  const totalAtelierCost = suppliesAtelier + installationAtelier + transportAtelier;
+  const internalLaborCost = Math.max(0, Number(devis.profitability?.laborCostMad) || 0);
+  const internalTransportCost = Math.max(
+    0,
+    Number(devis.profitability?.transportMiscCostMad) || 0
+  );
+
+  const totalAtelierCost =
+    suppliesAtelier +
+    installationAtelier +
+    transportAtelier +
+    internalLaborCost +
+    internalTransportCost;
   const workshopMarginAmount = totalClientNetHT - totalAtelierCost;
   const effectiveMarginPercent =
     totalAtelierCost > 0 ? (workshopMarginAmount / totalAtelierCost) * 100 : 0;
+
+  const tranchesPaidSum = (devis.payments?.tranches ?? []).reduce(
+    (sum, tr) => sum + Math.max(0, Number(tr.paidAmount) || 0),
+    0
+  );
+  const advancePaidMad = Math.max(
+    0,
+    Math.round(
+      devis.advancePaidMad !== undefined && Number.isFinite(devis.advancePaidMad)
+        ? devis.advancePaidMad
+        : tranchesPaidSum
+    )
+  );
+  const remainingToPayMad = Math.max(0, totalClientTTC - advancePaidMad);
 
   return {
     caissons: { atelierCost: caissonsAtelier, clientPrice: caissonsClient },
@@ -297,12 +324,16 @@ export function calculateDevisTotals(devis: DevisDocument, tariffs: TariffCatalo
     blauer: { atelierCost: blauerAtelier, clientPrice: blauerClient },
     installation: { atelierCost: installationAtelier, clientPrice: installationClient },
     transport: { atelierCost: transportAtelier, clientPrice: transportClient },
+    internalLaborCost,
+    internalTransportCost,
     totalAtelierCost,
     subtotalClientBrutHT,
     discountAmount,
     totalClientNetHT,
     tvaAmount,
     totalClientTTC,
+    advancePaidMad,
+    remainingToPayMad,
     workshopMarginAmount,
     effectiveMarginPercent,
   };

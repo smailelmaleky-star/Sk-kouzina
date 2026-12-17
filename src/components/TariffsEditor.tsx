@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { Plus, RotateCcw, Search, Trash2, Check } from 'lucide-react';
 import { CaissonCategory, TariffCatalog } from '../types/devis';
-import { CAISSON_CATEGORY_LABELS, formatMAD } from '../utils/calculations';
+import { formatMAD } from '../utils/calculations';
+import { getBlauerCategoryLabel, getCaissonCategoryLabel, useLanguage } from '../utils/i18n';
 import { ProductImageSlot } from './ProductImageSlot';
+import { NumericInput } from './NumericInput';
 
 interface TariffsEditorProps {
   tariffs: TariffCatalog;
@@ -17,6 +19,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
   onChange,
   onResetDefaults,
 }) => {
+  const { lang, t } = useLanguage();
   const [tab, setTab] = useState<TariffTab>('materials');
   const [search, setSearch] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
@@ -28,17 +31,22 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E5E3DD] pb-4">
         <div>
           <div className="text-xs text-[#6E6A61]">
-            Base tarifaire Atelier · Sauvegarde automatique locale
+            {t(
+              'Base tarifaire Atelier · Sauvegarde automatique locale',
+              'قاعدة أثمنة الورشة · حفظ تلقائي محلي'
+            )}
           </div>
           <h1 className="text-2xl font-semibold text-[#1C1B18] mt-1">
-            Tarifs éditables SK KOUZINA
+            {t('Tarifs éditables SK KOUZINA', 'تعرفات SK KOUZINA القابلة للتعديل')}
           </h1>
         </div>
 
         <div className="flex items-center gap-3">
           {confirmReset ? (
             <div className="flex items-center gap-2 bg-[#FEF2F2] border border-[#FECACA] px-3 py-1.5 rounded-md">
-              <span className="text-xs text-[#991B1B]">Rétablir les tarifs d&apos;usine ?</span>
+              <span className="text-xs text-[#991B1B]">
+                {t("Rétablir les tarifs d'usine ?", 'إرجاع التعرفات الافتراضية؟')}
+              </span>
               <button
                 type="button"
                 onClick={() => {
@@ -47,14 +55,14 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                 }}
                 className="px-2.5 py-1 text-xs font-medium text-white bg-[#DC2626] rounded"
               >
-                Confirmer
+                {t('Confirmer', 'تأكيد')}
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
                 className="px-2 py-1 text-xs text-[#57534A] hover:text-[#1C1B18]"
               >
-                Annuler
+                {t('Annuler', 'إلغاء')}
               </button>
             </div>
           ) : (
@@ -64,7 +72,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#57534A] bg-white border border-[#DCD9D0] hover:text-[#1C1B18] rounded-md"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              Réinitialiser tarifs par défaut
+              {t('Réinitialiser tarifs par défaut', 'إعادة ضبط التعرفات الافتراضية')}
             </button>
           )}
         </div>
@@ -75,13 +83,13 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
         <div className="flex flex-wrap items-center gap-1 p-1 bg-[#EFECE5] rounded-lg">
           {(
             [
-              ['materials', 'Matériaux (m²)'],
-              ['caissons', 'Caissons types'],
-              ['doors', 'Façades SGL'],
-              ['marbles', 'Marbres & Découpes'],
-              ['hinges', 'Charnières & Ferrage'],
-              ['blauer', 'Accessoires BLAUER'],
-              ['company', 'Atelier & Défauts'],
+              ['materials', t('Matériaux (m²)', 'المواد (م²)')],
+              ['caissons', t('Caissons types', 'صناديق قياسية')],
+              ['doors', t('Façades SGL', 'واجهات SGL')],
+              ['marbles', t('Marbres & Découpes', 'الرخام والقص')],
+              ['hinges', t('Charnières & Ferrage', 'المفصلات واللوازم')],
+              ['blauer', t('Accessoires BLAUER', 'إكسسوارات BLAUER')],
+              ['company', t('Atelier & Défauts', 'الورشة والإعدادات')],
             ] as [TariffTab, string][]
           ).map(([id, label]) => (
             <button
@@ -101,13 +109,13 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
 
         {tab !== 'company' && (
           <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 text-[#78746B] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#78746B] absolute start-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filtrer les tarifs..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              placeholder={t('Filtrer les tarifs...', 'تصفية التعرفات...')}
+              className="w-full ps-8 pe-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
             />
           </div>
         )}
@@ -118,7 +126,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
         <div className="bg-white border border-[#E5E3DD] rounded-lg overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 bg-[#F4F2EC] border-b border-[#E5E3DD]">
             <span className="text-sm font-semibold text-[#1C1B18]">
-              Panneaux &amp; Finitions (Prix atelier au m²)
+              {t('Panneaux & Finitions (Prix atelier au m²)', 'الألواح والفينيسيون (ثمن الورشة للمتر مربع)')}
             </span>
             <button
               type="button"
@@ -129,10 +137,10 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                     ...tariffs.materials,
                     {
                       id: `mat_${Date.now()}`,
-                      label: 'Nouvelle finition panneau',
+                      label: t('Nouvelle finition panneau', 'لوح أو فينيسيون جديد'),
                       category: 'facade',
                       pricePerM2: 650,
-                      description: 'Description technique',
+                      description: t('Description technique', 'وصف تقني'),
                     },
                   ],
                 })
@@ -140,7 +148,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1C1B18] rounded-md"
             >
               <Plus className="w-3.5 h-3.5" />
-              Ajouter un matériau
+              {t('Ajouter un matériau', 'إضافة مادة')}
             </button>
           </div>
           <div className="divide-y divide-[#EFECE5]">
@@ -194,8 +202,8 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                       }
                       className="w-full px-2 py-1 text-xs border border-[#DCD9D0] rounded bg-white"
                     >
-                      <option value="caisson">Structure Caisson</option>
-                      <option value="facade">Façade / Porte</option>
+                      <option value="caisson">{t('Structure Caisson', 'هيكل الصندوق')}</option>
+                      <option value="facade">{t('Façade / Porte', 'الواجهة / الباب')}</option>
                     </select>
                   </div>
                   <div className="col-span-6 md:col-span-3">
@@ -215,26 +223,27 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                   </div>
                   <div className="col-span-9 md:col-span-2">
                     <div className="flex items-center gap-1">
-                      <input
-                        type="number"
+                      <NumericInput
                         min={0}
+                        minOnBlur={0}
+                        fallbackOnBlur={0}
                         value={m.pricePerM2}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           onChange({
                             ...tariffs,
                             materials: tariffs.materials.map((item) =>
-                              item.id === m.id
-                                ? { ...item, pricePerM2: Number(e.target.value) || 0 }
-                                : item
+                              item.id === m.id ? { ...item, pricePerM2: val } : item
                             ),
                           })
                         }
                         className="w-full px-2 py-1 text-xs font-mono tabular-nums border border-[#DCD9D0] rounded"
                       />
-                      <span className="text-[11px] text-[#6E6A61] whitespace-nowrap">DH/m²</span>
+                      <span className="text-[11px] text-[#6E6A61] whitespace-nowrap">
+                        {t('DH/m²', 'درهم/م²')}
+                      </span>
                     </div>
                   </div>
-                  <div className="col-span-3 md:col-span-1 text-right">
+                  <div className="col-span-3 md:col-span-1 text-end">
                     <button
                       type="button"
                       onClick={() =>
@@ -243,6 +252,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                           materials: tariffs.materials.filter((item) => item.id !== m.id),
                         })
                       }
+                      aria-label={t('Supprimer', 'حذف')}
                       className="p-1.5 text-[#78746B] hover:text-[#DC2626]"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -260,10 +270,16 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-[#F4F2EC] border-b border-[#E5E3DD]">
             <div>
               <span className="text-sm font-semibold text-[#1C1B18]">
-                Tarifs Caissons Fancy Wood &amp; Dressing ({tariffs.caissonPresets.length})
+                {t(
+                  `Tarifs Caissons Fancy Wood & Dressing (${tariffs.caissonPresets.length})`,
+                  `تعرفة صناديق Fancy Wood والدريسينغ (${tariffs.caissonPresets.length})`
+                )}
               </span>
               <span className="block text-[11px] text-[#6E6A61]">
-                Latté Mélaminé Blanc 18mm · Dimensions L × H × P (cm)
+                {t(
+                  'Latté Mélaminé Blanc 18mm · Dimensions L × H × P (cm)',
+                  'خشب لاتيه ميلامين أبيض 18 مم · الأبعاد عرض × ارتفاع × عمق (سم)'
+                )}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -285,7 +301,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                       : 'text-[#57534A]'
                   }`}
                 >
-                  Base T.T.C
+                  {t('Base T.T.C', 'أساس T.T.C')}
                 </button>
                 <button
                   type="button"
@@ -304,7 +320,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                       : 'text-[#57534A]'
                   }`}
                 >
-                  Base H.T
+                  {t('Base H.T', 'أساس H.T')}
                 </button>
               </div>
               <button
@@ -316,7 +332,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                       ...tariffs.caissonPresets,
                       {
                         id: `pre_${Date.now()}`,
-                        label: 'Nouveau caisson type',
+                        label: t('Nouveau caisson type', 'صندوق قياسي جديد'),
                         category: 'caissons_bas',
                         defaultWidthCm: 80,
                         defaultHeightCm: 70,
@@ -331,7 +347,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1C1B18] rounded-md"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Ajouter un caisson type
+                {t('Ajouter un caisson type', 'إضافة صندوق قياسي')}
               </button>
             </div>
           </div>
@@ -386,94 +402,103 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                       }
                       className="w-full px-2 py-1 border border-[#DCD9D0] rounded bg-white"
                     >
-                      {(Object.keys(CAISSON_CATEGORY_LABELS) as CaissonCategory[]).map((c) => (
+                      {(
+                        [
+                          'caissons_bas',
+                          'caissons_hauts',
+                          'colonnes',
+                          'dressing',
+                          'placard',
+                          'niche',
+                        ] as CaissonCategory[]
+                      ).map((c) => (
                         <option key={c} value={c}>
-                          {CAISSON_CATEGORY_LABELS[c]}
+                          {getCaissonCategoryLabel(c, lang)}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div className="col-span-2 lg:col-span-1">
-                    <input
-                      type="number"
+                    <NumericInput
+                      min={1}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={p.defaultWidthCm}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         onChange({
                           ...tariffs,
                           caissonPresets: tariffs.caissonPresets.map((item) =>
-                            item.id === p.id
-                              ? { ...item, defaultWidthCm: Number(e.target.value) || 0 }
-                              : item
+                            item.id === p.id ? { ...item, defaultWidthCm: val } : item
                           ),
                         })
                       }
-                      title="Largeur cm"
+                      title={t('Largeur cm', 'العرض سم')}
                       className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                     />
                   </div>
                   <div className="col-span-2 lg:col-span-1">
-                    <input
-                      type="number"
+                    <NumericInput
+                      min={1}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={p.defaultHeightCm}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         onChange({
                           ...tariffs,
                           caissonPresets: tariffs.caissonPresets.map((item) =>
-                            item.id === p.id
-                              ? { ...item, defaultHeightCm: Number(e.target.value) || 0 }
-                              : item
+                            item.id === p.id ? { ...item, defaultHeightCm: val } : item
                           ),
                         })
                       }
-                      title="Hauteur cm"
+                      title={t('Hauteur cm', 'الارتفاع سم')}
                       className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                     />
                   </div>
                   <div className="col-span-2 lg:col-span-1">
-                    <input
-                      type="number"
+                    <NumericInput
+                      min={1}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={p.defaultDepthCm}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         onChange({
                           ...tariffs,
                           caissonPresets: tariffs.caissonPresets.map((item) =>
-                            item.id === p.id
-                              ? { ...item, defaultDepthCm: Number(e.target.value) || 0 }
-                              : item
+                            item.id === p.id ? { ...item, defaultDepthCm: val } : item
                           ),
                         })
                       }
-                      title="Profondeur cm"
+                      title={t('Profondeur cm', 'العمق سم')}
                       className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                     />
                   </div>
                   <div className="col-span-9 lg:col-span-2">
                     <div className="flex items-center gap-1">
-                      <input
-                        type="number"
+                      <NumericInput
+                        min={0}
+                        minOnBlur={0}
+                        fallbackOnBlur={0}
                         step="0.01"
                         value={p.basePriceAtelier}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           onChange({
                             ...tariffs,
                             caissonPresets: tariffs.caissonPresets.map((item) =>
-                              item.id === p.id
-                                ? { ...item, basePriceAtelier: Number(e.target.value) || 0 }
-                                : item
+                              item.id === p.id ? { ...item, basePriceAtelier: val } : item
                             ),
                           })
                         }
                         className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                       />
-                      <span className="text-[#6E6A61]">DH</span>
+                      <span className="text-[#6E6A61]">{t('DH', 'درهم')}</span>
                     </div>
                     {p.priceTtc !== undefined && p.priceHt !== undefined && (
-                      <div className="text-[10px] font-mono text-[#6E6A61] mt-0.5">
+                      <div className="text-[10px] font-mono text-[#6E6A61] mt-0.5" dir="ltr">
                         TTC {p.priceTtc} · HT {p.priceHt}
                       </div>
                     )}
                   </div>
-                  <div className="col-span-3 lg:col-span-1 text-right">
+                  <div className="col-span-3 lg:col-span-1 text-end">
                     <button
                       type="button"
                       onClick={() =>
@@ -482,6 +507,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                           caissonPresets: tariffs.caissonPresets.filter((item) => item.id !== p.id),
                         })
                       }
+                      aria-label={t('Supprimer', 'حذف')}
                       className="p-1.5 text-[#78746B] hover:text-[#DC2626]"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -499,10 +525,16 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-[#F4F2EC] border-b border-[#E5E3DD]">
             <div>
               <span className="text-sm font-semibold text-[#1C1B18]">
-                Catalogue SGL — Portes Poignée Intégrée EP 19 CMC ({(tariffs.doorPresets ?? []).length})
+                {t(
+                  `Catalogue SGL — Portes Poignée Intégrée EP 19 CMC (${(tariffs.doorPresets ?? []).length})`,
+                  `كتالوج SGL — أبواب بمقبض مدمج EP 19 CMC (${(tariffs.doorPresets ?? []).length})`
+                )}
               </span>
               <span className="block text-[11px] text-[#6E6A61]">
-                Tarif unitaire T.T.C · Dimensions Largeur × Hauteur (cm)
+                {t(
+                  'Tarif unitaire T.T.C · Dimensions Largeur × Hauteur (cm)',
+                  'ثمن الوحدة T.T.C · الأبعاد العرض × الارتفاع (سم)'
+                )}
               </span>
             </div>
             <button
@@ -527,7 +559,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1C1B18] rounded-md"
             >
               <Plus className="w-3.5 h-3.5" />
-              Ajouter une façade SGL
+              {t('Ajouter une façade SGL', 'إضافة واجهة SGL')}
             </button>
           </div>
           <div className="divide-y divide-[#EFECE5]">
@@ -568,6 +600,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                           ),
                         })
                       }
+                      dir="ltr"
                       className="w-full px-2 py-1 font-mono border border-[#DCD9D0] rounded"
                     />
                   </div>
@@ -587,84 +620,92 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                     />
                   </div>
                   <div className="col-span-4 lg:col-span-1">
-                    <input
-                      type="number"
+                    <NumericInput
+                      min={1}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       step="0.5"
                       value={dp.widthCm}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         onChange({
                           ...tariffs,
                           doorPresets: (tariffs.doorPresets ?? []).map((x) =>
-                            x.id === dp.id ? { ...x, widthCm: Number(e.target.value) || 0 } : x
+                            x.id === dp.id ? { ...x, widthCm: val } : x
                           ),
                         })
                       }
-                      title="Largeur cm"
+                      title={t('Largeur cm', 'العرض سم')}
                       className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                     />
                   </div>
                   <div className="col-span-4 lg:col-span-1">
-                    <input
-                      type="number"
+                    <NumericInput
+                      min={1}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       step="0.5"
                       value={dp.heightCm}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         onChange({
                           ...tariffs,
                           doorPresets: (tariffs.doorPresets ?? []).map((x) =>
-                            x.id === dp.id ? { ...x, heightCm: Number(e.target.value) || 0 } : x
+                            x.id === dp.id ? { ...x, heightCm: val } : x
                           ),
                         })
                       }
-                      title="Hauteur cm"
+                      title={t('Hauteur cm', 'الارتفاع سم')}
                       className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                     />
                   </div>
                   <div className="col-span-4 lg:col-span-1">
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       max={8}
+                      minOnBlur={0}
+                      maxOnBlur={8}
+                      fallbackOnBlur={0}
                       value={dp.recommendedHinges}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         onChange({
                           ...tariffs,
                           doorPresets: (tariffs.doorPresets ?? []).map((x) =>
                             x.id === dp.id
-                              ? { ...x, recommendedHinges: Math.max(0, Number(e.target.value) || 0) }
+                              ? { ...x, recommendedHinges: Math.max(0, val) }
                               : x
                           ),
                         })
                       }
-                      title="Charnières conseillées"
+                      title={t('Charnières conseillées', 'المفصلات الموصى بها')}
                       className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                     />
                   </div>
                   <div className="col-span-9 lg:col-span-2">
                     <div className="flex items-center gap-1">
-                      <input
-                        type="number"
+                      <NumericInput
                         min={0}
+                        minOnBlur={0}
+                        fallbackOnBlur={0}
                         value={dp.priceUnit}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           onChange({
                             ...tariffs,
                             doorPresets: (tariffs.doorPresets ?? []).map((x) =>
-                              x.id === dp.id ? { ...x, priceUnit: Number(e.target.value) || 0 } : x
+                              x.id === dp.id ? { ...x, priceUnit: val } : x
                             ),
                           })
                         }
                         className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                       />
-                      <span className="text-[#6E6A61]">DH</span>
+                      <span className="text-[#6E6A61]">{t('DH', 'درهم')}</span>
                     </div>
                     {dp.baseCost !== undefined && (
                       <div className="text-[10px] font-mono text-[#6E6A61] mt-0.5">
-                        Coût brut : {formatMAD(dp.baseCost, true)}
+                        {t('Coût brut :', 'الكلفة الأولية :')}{' '}
+                        <span dir="ltr">{formatMAD(dp.baseCost, true)}</span>
                       </div>
                     )}
                   </div>
-                  <div className="col-span-3 lg:col-span-1 text-right">
+                  <div className="col-span-3 lg:col-span-1 text-end">
                     <button
                       type="button"
                       onClick={() =>
@@ -673,6 +714,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                           doorPresets: (tariffs.doorPresets ?? []).filter((x) => x.id !== dp.id),
                         })
                       }
+                      aria-label={t('Supprimer', 'حذف')}
                       className="p-1.5 text-[#78746B] hover:text-[#DC2626]"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -697,8 +739,8 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                     ...tariffs.marbles,
                     {
                       id: `mrb_${Date.now()}`,
-                      label: 'Nouveau Marbre / Quartz',
-                      origin: '20mm poli',
+                      label: t('Nouveau Marbre / Quartz', 'رخام / كوارتز جديد'),
+                      origin: t('20mm poli', '20 مم مصقول'),
                       pricePerM2: 1700,
                       priceChantMl: 160,
                       pricePlintheMl: 130,
@@ -711,7 +753,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1C1B18] rounded-md"
             >
               <Plus className="w-3.5 h-3.5" />
-              Ajouter une pierre
+              {t('Ajouter une pierre', 'إضافة نوع رخام')}
             </button>
           </div>
           {tariffs.marbles
@@ -768,6 +810,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                         marbles: tariffs.marbles.filter((x) => x.id !== m.id),
                       })
                     }
+                    aria-label={t('Supprimer', 'حذف')}
                     className="p-1.5 text-[#78746B] hover:text-[#DC2626]"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -777,24 +820,25 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                   {(
                     [
-                      ['pricePerM2', 'Prix m² (DH)'],
-                      ['priceChantMl', 'Chant ml (DH)'],
-                      ['pricePlintheMl', 'Plinthe ml (DH)'],
-                      ['priceDecoupeEvier', 'Découpe évier'],
-                      ['priceDecoupePlaque', 'Découpe plaque'],
+                      ['pricePerM2', t('Prix m² (DH)', 'ثمن المتر مربع (درهم)')],
+                      ['priceChantMl', t('Chant ml (DH)', 'الحافة للمتر الطولي (درهم)')],
+                      ['pricePlintheMl', t('Plinthe ml (DH)', 'البلينت للمتر الطولي (درهم)')],
+                      ['priceDecoupeEvier', t('Découpe évier', 'قص حوض الغسيل')],
+                      ['priceDecoupePlaque', t('Découpe plaque', 'قص الفرن')],
                     ] as const
                   ).map(([field, label]) => (
                     <div key={field}>
                       <label className="block text-[11px] text-[#6E6A61] mb-1">{label}</label>
-                      <input
-                        type="number"
+                      <NumericInput
                         min={0}
+                        minOnBlur={0}
+                        fallbackOnBlur={0}
                         value={m[field]}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           onChange({
                             ...tariffs,
                             marbles: tariffs.marbles.map((x) =>
-                              x.id === m.id ? { ...x, [field]: Number(e.target.value) || 0 } : x
+                              x.id === m.id ? { ...x, [field]: val } : x
                             ),
                           })
                         }
@@ -862,21 +906,22 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                   />
                 </div>
                 <div className="col-span-12 md:col-span-3 flex items-center gap-2 justify-end">
-                  <input
-                    type="number"
+                  <NumericInput
                     min={0}
+                    minOnBlur={0}
+                    fallbackOnBlur={0}
                     value={h.priceUnit}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       onChange({
                         ...tariffs,
                         hinges: tariffs.hinges.map((x) =>
-                          x.id === h.id ? { ...x, priceUnit: Number(e.target.value) || 0 } : x
+                          x.id === h.id ? { ...x, priceUnit: val } : x
                         ),
                       })
                     }
                     className="w-24 px-2 py-1 text-xs font-mono tabular-nums border border-[#DCD9D0] rounded"
                   />
-                  <span className="text-xs text-[#6E6A61]">DH / u</span>
+                  <span className="text-xs text-[#6E6A61]">{t('DH / u', 'درهم / و')}</span>
                 </div>
               </div>
             ))}
@@ -888,7 +933,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
         <div className="bg-white border border-[#E5E3DD] rounded-lg overflow-hidden">
           <div className="flex items-center justify-between px-4 py-3 bg-[#F4F2EC] border-b border-[#E5E3DD]">
             <span className="text-sm font-semibold text-[#1C1B18]">
-              Catalogue BLAUER (Prix atelier unitaire)
+              {t('Catalogue BLAUER (Prix atelier unitaire)', 'كتالوج BLAUER (ثمن الورشة للوحدة)')}
             </span>
             <button
               type="button"
@@ -900,7 +945,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                     {
                       id: `bl_${Date.now()}`,
                       code: 'BL-NEW',
-                      label: 'Nouvel accessoire BLAUER',
+                      label: t('Nouvel accessoire BLAUER', 'إكسسوار BLAUER جديد'),
                       category: 'Cuisine',
                       unit: 'Unité',
                       priceUnit: 350,
@@ -911,7 +956,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1C1B18] rounded-md"
             >
               <Plus className="w-3.5 h-3.5" />
-              Ajouter référence BLAUER
+              {t('Ajouter référence BLAUER', 'إضافة مرجع BLAUER')}
             </button>
           </div>
           <div className="divide-y divide-[#EFECE5]">
@@ -951,6 +996,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                             ),
                           })
                         }
+                        dir="ltr"
                         className="w-full px-2 py-1 font-mono border border-[#DCD9D0] rounded"
                       />
                     </div>
@@ -973,7 +1019,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                       <input
                         type="text"
                         value={a.dimension ?? ''}
-                        placeholder="Dimension"
+                        placeholder={t('Dimension', 'القياس')}
                         onChange={(e) =>
                           onChange({
                             ...tariffs,
@@ -982,6 +1028,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                             ),
                           })
                         }
+                        dir="ltr"
                         className="w-full px-2 py-1 font-mono text-[11px] border border-[#DCD9D0] rounded"
                       />
                     </div>
@@ -1000,31 +1047,32 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                         }
                         className="w-full px-2 py-1 border border-[#DCD9D0] rounded bg-white"
                       >
-                        <option value="Cuisine">Cuisine</option>
-                        <option value="Dressing">Dressing</option>
-                        <option value="Éclairage & Profilés">Éclairage &amp; Profilés</option>
+                        <option value="Cuisine">{getBlauerCategoryLabel('Cuisine', lang)}</option>
+                        <option value="Dressing">{getBlauerCategoryLabel('Dressing', lang)}</option>
+                        <option value="Éclairage & Profilés">
+                          {getBlauerCategoryLabel('Éclairage & Profilés', lang)}
+                        </option>
                       </select>
                     </div>
                     <div className="col-span-5 md:col-span-2 flex items-center gap-1">
-                      <input
-                        type="number"
+                      <NumericInput
                         min={0}
+                        minOnBlur={0}
+                        fallbackOnBlur={0}
                         value={a.priceUnit}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           onChange({
                             ...tariffs,
                             blauerAccessories: tariffs.blauerAccessories.map((x) =>
-                              x.id === a.id
-                                ? { ...x, priceUnit: Number(e.target.value) || 0 }
-                                : x
+                              x.id === a.id ? { ...x, priceUnit: val } : x
                             ),
                           })
                         }
                         className="w-full px-2 py-1 font-mono tabular-nums border border-[#DCD9D0] rounded"
                       />
-                      <span className="text-[#6E6A61]">DH</span>
+                      <span className="text-[#6E6A61]">{t('DH', 'درهم')}</span>
                     </div>
-                    <div className="col-span-2 md:col-span-1 text-right">
+                    <div className="col-span-2 md:col-span-1 text-end">
                       <button
                         type="button"
                         onClick={() =>
@@ -1035,6 +1083,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                             ),
                           })
                         }
+                        aria-label={t('Supprimer', 'حذف')}
                         className="p-1.5 text-[#78746B] hover:text-[#DC2626]"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -1043,22 +1092,25 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                   </div>
 
                   {a.variants && a.variants.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 pl-0 md:pl-12 pt-1">
-                      <span className="text-[11px] text-[#6E6A61]">Dimensions :</span>
+                    <div className="flex flex-wrap items-center gap-2 ps-0 md:ps-12 pt-1">
+                      <span className="text-[11px] text-[#6E6A61]">
+                        {t('Dimensions :', 'القياسات :')}
+                      </span>
                       {a.variants.map((v, vIdx) => (
                         <div
                           key={v.dimension}
                           className="inline-flex items-center gap-1.5 px-2 py-1 bg-[#FAF9F6] border border-[#E5E2DA] rounded"
+                          dir="ltr"
                         >
                           <span className="font-mono text-[11px] text-[#57534A]">
                             {v.dimension}
                           </span>
-                          <input
-                            type="number"
+                          <NumericInput
                             min={0}
+                            minOnBlur={0}
+                            fallbackOnBlur={0}
                             value={v.priceUnit}
-                            onChange={(e) => {
-                              const nextPrice = Number(e.target.value) || 0;
+                            onChange={(nextPrice) => {
                               onChange({
                                 ...tariffs,
                                 blauerAccessories: tariffs.blauerAccessories.map((x) =>
@@ -1075,7 +1127,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                             }}
                             className="w-16 px-1.5 py-0.5 font-mono text-[11px] tabular-nums bg-white border border-[#DCD9D0] rounded"
                           />
-                          <span className="text-[10px] text-[#6E6A61]">DH</span>
+                          <span className="text-[10px] text-[#6E6A61]">{t('DH', 'درهم')}</span>
                         </div>
                       ))}
                     </div>
@@ -1091,11 +1143,13 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           <div className="bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">
             <h3 className="text-sm font-semibold text-[#1C1B18]">
-              Identité Atelier (En-tête Devis Client)
+              {t('Identité Atelier (En-tête Devis Client)', 'هوية الورشة (رأس كلفة الزبون)')}
             </h3>
             <div className="space-y-3">
               <div>
-                <label className="block text-xs text-[#57534A] mb-1">Raison sociale / Enseigne</label>
+                <label className="block text-xs text-[#57534A] mb-1">
+                  {t('Raison sociale / Enseigne', 'الاسم التجاري / الورشة')}
+                </label>
                 <input
                   type="text"
                   value={tariffs.workshopName}
@@ -1104,7 +1158,9 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#57534A] mb-1">Activité</label>
+                <label className="block text-xs text-[#57534A] mb-1">
+                  {t('Activité', 'النشاط')}
+                </label>
                 <input
                   type="text"
                   value={tariffs.workshopSubtitle}
@@ -1113,7 +1169,9 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs text-[#57534A] mb-1">Adresse</label>
+                <label className="block text-xs text-[#57534A] mb-1">
+                  {t('Adresse', 'العنوان')}
+                </label>
                 <input
                   type="text"
                   value={tariffs.workshopAddress}
@@ -1123,30 +1181,39 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-[#57534A] mb-1">Téléphone</label>
+                  <label className="block text-xs text-[#57534A] mb-1">
+                    {t('Téléphone', 'الهاتف')}
+                  </label>
                   <input
                     type="text"
                     value={tariffs.workshopPhone}
                     onChange={(e) => onChange({ ...tariffs, workshopPhone: e.target.value })}
+                    dir="ltr"
                     className="w-full px-3 py-2 text-sm font-mono border border-[#DCD9D0] rounded-md"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-[#57534A] mb-1">Email</label>
+                  <label className="block text-xs text-[#57534A] mb-1">
+                    {t('Email', 'البريد الإلكتروني')}
+                  </label>
                   <input
                     type="text"
                     value={tariffs.workshopEmail}
                     onChange={(e) => onChange({ ...tariffs, workshopEmail: e.target.value })}
+                    dir="ltr"
                     className="w-full px-3 py-2 text-sm border border-[#DCD9D0] rounded-md"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-xs text-[#57534A] mb-1">ICE / Identifiant fiscal</label>
+                <label className="block text-xs text-[#57534A] mb-1">
+                  {t('ICE / Identifiant fiscal', 'التعريف الضريبي ICE')}
+                </label>
                 <input
                   type="text"
                   value={tariffs.workshopIce}
                   onChange={(e) => onChange({ ...tariffs, workshopIce: e.target.value })}
+                  dir="ltr"
                   className="w-full px-3 py-2 text-sm font-mono border border-[#DCD9D0] rounded-md"
                 />
               </div>
@@ -1155,20 +1222,24 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
 
           <div className="bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">
             <h3 className="text-sm font-semibold text-[#1C1B18]">
-              Paramètres par défaut des nouveaux devis
+              {t('Paramètres par défaut des nouveaux devis', 'الإعدادات الافتراضية للكلفات الجديدة')}
             </h3>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs text-[#57534A] mb-1">Marge Atelier (%)</label>
-                <input
-                  type="number"
+                <label className="block text-xs text-[#57534A] mb-1">
+                  {t('Marge Atelier (%)', 'هامش الورشة (%)')}
+                </label>
+                <NumericInput
+                  min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
                   value={tariffs.defaultSettings.marginPercent}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     onChange({
                       ...tariffs,
                       defaultSettings: {
                         ...tariffs.defaultSettings,
-                        marginPercent: Number(e.target.value) || 0,
+                        marginPercent: val,
                       },
                     })
                   }
@@ -1177,17 +1248,19 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               </div>
               <div>
                 <label className="block text-xs text-[#57534A] mb-1">
-                  Pose forfait défaut (DH)
+                  {t('Pose forfait défaut (DH)', 'سعر التركيب الافتراضي (درهم)')}
                 </label>
-                <input
-                  type="number"
+                <NumericInput
+                  min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
                   value={tariffs.defaultSettings.installationValue}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     onChange({
                       ...tariffs,
                       defaultSettings: {
                         ...tariffs.defaultSettings,
-                        installationValue: Number(e.target.value) || 0,
+                        installationValue: val,
                       },
                     })
                   }
@@ -1196,17 +1269,19 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               </div>
               <div>
                 <label className="block text-xs text-[#57534A] mb-1">
-                  Transport Casablanca (DH)
+                  {t('Transport Casablanca (DH)', 'النقل بالدار البيضاء (درهم)')}
                 </label>
-                <input
-                  type="number"
+                <NumericInput
+                  min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
                   value={tariffs.defaultSettings.transportCasablanca}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     onChange({
                       ...tariffs,
                       defaultSettings: {
                         ...tariffs.defaultSettings,
-                        transportCasablanca: Number(e.target.value) || 0,
+                        transportCasablanca: val,
                       },
                     })
                   }
@@ -1215,17 +1290,19 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               </div>
               <div>
                 <label className="block text-xs text-[#57534A] mb-1">
-                  Chute marbre par défaut (%)
+                  {t('Chute marbre par défaut (%)', 'نسبة ضياع الرخام الافتراضية (%)')}
                 </label>
-                <input
-                  type="number"
+                <NumericInput
+                  min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
                   value={tariffs.defaultSettings.marbleWastePercent}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     onChange({
                       ...tariffs,
                       defaultSettings: {
                         ...tariffs.defaultSettings,
-                        marbleWastePercent: Number(e.target.value) || 0,
+                        marbleWastePercent: val,
                       },
                     })
                   }
@@ -1235,7 +1312,12 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
             </div>
             <div className="pt-2 flex items-center gap-2 text-xs text-[#16A34A]">
               <Check className="w-4 h-4" />
-              <span>Toutes vos modifications tarifaires sont enregistrées instantanément.</span>
+              <span>
+                {t(
+                  'Toutes vos modifications tarifaires sont enregistrées instantanément.',
+                  'يتم حفظ جميع تعديلات التعرفة تلقائياً وفوراً.'
+                )}
+              </span>
             </div>
           </div>
         </div>
@@ -1243,18 +1325,29 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
 
       {/* Quiet reminder of active count */}
       <div className="text-xs text-[#6E6A61] flex flex-wrap items-center gap-3">
-        <span>{tariffs.materials.length} matériaux</span>
+        <span>
+          {tariffs.materials.length} {t('matériaux', 'مادة')}
+        </span>
         <span aria-hidden="true">·</span>
-        <span>{tariffs.caissonPresets.length} caissons types</span>
+        <span>
+          {tariffs.caissonPresets.length} {t('caissons types', 'صندوق قياسي')}
+        </span>
         <span aria-hidden="true">·</span>
-        <span>{(tariffs.doorPresets ?? []).length} façades SGL</span>
+        <span>
+          {(tariffs.doorPresets ?? []).length} {t('façades SGL', 'واجهة SGL')}
+        </span>
         <span aria-hidden="true">·</span>
-        <span>{tariffs.marbles.length} pierres &amp; marbres</span>
+        <span>
+          {tariffs.marbles.length} {t('pierres & marbres', 'نوع رخام')}
+        </span>
         <span aria-hidden="true">·</span>
-        <span>{tariffs.blauerAccessories.length} références BLAUER</span>
+        <span>
+          {tariffs.blauerAccessories.length} {t('références BLAUER', 'مرجع BLAUER')}
+        </span>
         <span aria-hidden="true">·</span>
         <span className="font-mono">
-          Transport défaut : {formatMAD(tariffs.defaultSettings.transportCasablanca)}
+          {t('Transport défaut :', 'النقل الافتراضي :')}{' '}
+          <span dir="ltr">{formatMAD(tariffs.defaultSettings.transportCasablanca)}</span>
         </span>
       </div>
     </div>

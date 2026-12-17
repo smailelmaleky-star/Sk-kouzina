@@ -8,6 +8,8 @@ import {
   getCaissonUnitAtelierCost,
   getDoorUnitAtelierCost,
 } from '../utils/calculations';
+import { getProjectTypeLabel, useLanguage } from '../utils/i18n';
+import { buildClientWhatsAppMessage, buildWhatsAppHref } from '../utils/whatsapp';
 
 interface ClientDevisViewProps {
   devis: DevisDocument;
@@ -26,6 +28,15 @@ export const ClientDevisView: React.FC<ClientDevisViewProps> = ({
   const [showPhotos, setShowPhotos] = useState<boolean>(true);
   const [exportingHtml, setExportingHtml] = useState<boolean>(false);
   const articleRef = useRef<HTMLElement>(null);
+  const { lang, t } = useLanguage();
+  const [waMode, setWaMode] = useState<'fr' | 'darija'>(() =>
+    lang === 'ar' ? 'darija' : 'fr'
+  );
+
+  const clientWaHref = buildWhatsAppHref(
+    buildClientWhatsAppMessage(devis, totals, tariffs, waMode),
+    devis.client.phone
+  );
 
   const marginFactor = 1 + Math.max(0, devis.logistics.marginPercent) / 100;
   const selectedMarble =
@@ -39,12 +50,12 @@ export const ClientDevisView: React.FC<ClientDevisViewProps> = ({
   const validUntilDate = (() => {
     const d = new Date(devis.client.date || Date.now());
     d.setDate(d.getDate() + (devis.client.validityDays || 15));
-    return d.toLocaleDateString('fr-MA');
+    return d.toLocaleDateString(lang === 'ar' ? 'ar-MA-u-nu-latn' : 'fr-MA');
   })();
 
   const formattedDate = (() => {
     const d = new Date(devis.client.date || Date.now());
-    return d.toLocaleDateString('fr-MA');
+    return d.toLocaleDateString(lang === 'ar' ? 'ar-MA-u-nu-latn' : 'fr-MA');
   })();
 
   const handleDownloadHtml = async () => {
@@ -104,14 +115,18 @@ export const ClientDevisView: React.FC<ClientDevisViewProps> = ({
       );
 
       const htmlDoc = `<!doctype html>
-<html lang="fr">
+<html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${docTitle}</title>
   <style>
 ${cssParts.join('\n')}
-    body { background: #F5F3EE; padding: 20px; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; }
+    body { background: #F5F3EE; padding: 20px; font-family: ${
+      lang === 'ar'
+        ? "'Cairo', 'Segoe UI', Tahoma, sans-serif"
+        : "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif"
+    }; }
     @media print { body { background: #FFFFFF; padding: 0; } }
   </style>
 </head>
@@ -144,12 +159,17 @@ ${clone.outerHTML}
             onClick={onBackToCalculator}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1C1B18] bg-[#F4F2EC] hover:bg-[#E8E4DA] rounded-md"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Retour au calculateur
+            <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+            {t('Retour au calculateur', 'العودة إلى الحاسبة')}
           </button>
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-[#16A34A]">
             <ShieldCheck className="w-4 h-4" />
-            <span>Vue Client sécurisée · Marge et coûts atelier masqués</span>
+            <span>
+              {t(
+                'Vue Client sécurisée · Marge et coûts atelier masqués',
+                'عرض الزبون آمن · هامش الربح وتكلفة الورشة مخفية'
+              )}
+            </span>
           </div>
         </div>
 
@@ -161,7 +181,7 @@ ${clone.outerHTML}
               onChange={(e) => setShowPhotos(e.target.checked)}
               className="w-4 h-4 accent-[#9A6B32] rounded"
             />
-            Photos produits
+            {t('Photos produits', 'صور المنتجات')}
           </label>
 
           <div className="flex items-center gap-1 p-1 bg-[#EFECE5] rounded-lg">
@@ -174,7 +194,7 @@ ${clone.outerHTML}
                   : 'text-[#57534A] hover:text-[#1C1B18]'
               }`}
             >
-              Devis détaillé
+              {t('Devis détaillé', 'عقد مفصّل')}
             </button>
             <button
               type="button"
@@ -185,7 +205,7 @@ ${clone.outerHTML}
                   : 'text-[#57534A] hover:text-[#1C1B18]'
               }`}
             >
-              Synthèse par lots
+              {t('Synthèse par lots', 'ملخص حسب الأقسام')}
             </button>
           </div>
 
@@ -196,8 +216,41 @@ ${clone.outerHTML}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1C1B18] bg-[#F4F2EC] hover:bg-[#E8E4DA] border border-[#DCD9D0] disabled:opacity-50 rounded-md whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5 text-[#9A6B32]" />
-            {exportingHtml ? 'Export...' : 'Télécharger HTML'}
+            {exportingHtml ? t('Export...', 'جاري التحميل...') : t('Télécharger HTML', 'تحميل HTML')}
           </button>
+
+          <div className="inline-flex items-center gap-1 bg-[#EFECE5] p-1 rounded-lg">
+            <button
+              type="button"
+              onClick={() => setWaMode('fr')}
+              className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors ${
+                waMode === 'fr'
+                  ? 'bg-white text-[#1C1B18] shadow-xs'
+                  : 'text-[#57534A] hover:text-[#1C1B18]'
+              }`}
+            >
+              FR
+            </button>
+            <button
+              type="button"
+              onClick={() => setWaMode('darija')}
+              className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors ${
+                waMode === 'darija'
+                  ? 'bg-white text-[#1C1B18] shadow-xs'
+                  : 'text-[#57534A] hover:text-[#1C1B18]'
+              }`}
+            >
+              دارجة
+            </button>
+            <a
+              href={clientWaHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] rounded-md transition-colors whitespace-nowrap shrink-0"
+            >
+              {'📲 إرسال واتساب للزبون'}
+            </a>
+          </div>
 
           <button
             type="button"
@@ -205,7 +258,7 @@ ${clone.outerHTML}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#9A6B32] hover:bg-[#7D5524] rounded-md whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" />
-            Imprimer / PDF
+            {t('Imprimer / PDF', 'طباعة / PDF')}
           </button>
         </div>
       </div>
@@ -213,6 +266,7 @@ ${clone.outerHTML}
       {/* Printable A4 Devis Document */}
       <article
         ref={articleRef}
+        dir={lang === 'ar' ? 'rtl' : 'ltr'}
         className="print-only-container bg-white border border-[#E5E3DD] rounded-lg max-w-[920px] mx-auto p-5 sm:p-10 text-[#1C1B18]"
       >
         {/* Header / Letterhead */}
@@ -226,23 +280,27 @@ ${clone.outerHTML}
             </div>
             <div className="text-xs text-[#57534A] mt-2 space-y-0.5">
               <div>{tariffs.workshopAddress}</div>
-              <div className="font-mono">
-                Tél : {tariffs.workshopPhone} · {tariffs.workshopEmail}
+              <div className="font-mono" dir="ltr">
+                {t('Tél', 'الهاتف')} : {tariffs.workshopPhone} · {tariffs.workshopEmail}
               </div>
               <div className="font-mono text-[#6E6A61]">{tariffs.workshopIce}</div>
             </div>
           </div>
 
-          <div className="text-left sm:text-right">
+          <div className="text-start sm:text-end">
             <div className="text-xs uppercase tracking-widest text-[#6E6A61] font-medium">
-              Devis Estimatif
+              {t('Devis Estimatif', 'بيان تقديري (Devis)')}
             </div>
             <div className="text-xl font-mono font-semibold text-[#1C1B18] mt-1">
               {devis.client.reference}
             </div>
             <div className="text-xs text-[#57534A] mt-2 space-y-0.5 font-mono">
-              <div>Date : {formattedDate}</div>
-              <div>Validité : jusqu&apos;au {validUntilDate}</div>
+              <div>
+                {t('Date', 'التاريخ')} : {formattedDate}
+              </div>
+              <div>
+                {t("Validité : jusqu'au", 'صالح إلى غاية')} {validUntilDate}
+              </div>
             </div>
           </div>
         </header>
@@ -251,13 +309,15 @@ ${clone.outerHTML}
         <section className="grid grid-cols-1 sm:grid-cols-2 gap-6 py-6 border-b border-[#E5E3DD]">
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A61]">
-              Client / Destinataire
+              {t('Client / Destinataire', 'الزبون / المرسل إليه')}
             </div>
             <div className="text-base font-semibold text-[#1C1B18] mt-1">
-              {devis.client.name || 'Client Particulier'}
+              {devis.client.name || t('Client Particulier', 'زبون خاص')}
             </div>
             {devis.client.phone && (
-              <div className="text-xs font-mono text-[#57534A] mt-0.5">{devis.client.phone}</div>
+              <div className="text-xs font-mono text-[#57534A] mt-0.5" dir="ltr">
+                {devis.client.phone}
+              </div>
             )}
             {devis.client.address && (
               <div className="text-xs text-[#57534A] mt-0.5">{devis.client.address}</div>
@@ -266,10 +326,10 @@ ${clone.outerHTML}
 
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6A61]">
-              Objet du projet
+              {t('Objet du projet', 'موضوع المشروع')}
             </div>
             <div className="text-sm font-semibold text-[#1C1B18] mt-1">
-              {devis.client.projectType}
+              {getProjectTypeLabel(devis.client.projectType, lang)}
             </div>
             {devis.client.clientNotes && (
               <p className="text-xs text-[#57534A] mt-1 leading-relaxed">
@@ -282,13 +342,13 @@ ${clone.outerHTML}
         {/* Line Items Table */}
         <section className="py-6 overflow-x-auto">
           {detailLevel === 'detail' ? (
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-start border-collapse">
               <thead>
                 <tr className="border-b border-[#1C1B18] text-[11px] font-semibold uppercase tracking-wider text-[#57534A]">
-                  <th className="py-2.5 pr-3">Désignation &amp; Spécifications</th>
-                  <th className="py-2.5 px-3 text-right">Qté / Unité</th>
-                  <th className="py-2.5 px-3 text-right">P.U.</th>
-                  <th className="py-2.5 pl-3 text-right">Total</th>
+                  <th className="py-2.5 pe-3 text-start">{t('Désignation & Spécifications', 'البيان والمواصفات')}</th>
+                  <th className="py-2.5 px-3 text-end">{t('Qté / Unité', 'الكمية / الوحدة')}</th>
+                  <th className="py-2.5 px-3 text-end">{t('P.U.', 'ثمن الوحدة')}</th>
+                  <th className="py-2.5 ps-3 text-end">{t('Total', 'المجموع')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE5] text-xs">
@@ -300,7 +360,7 @@ ${clone.outerHTML}
                         colSpan={4}
                         className="py-2 px-2 font-semibold text-[#1C1B18] text-xs"
                       >
-                        01. Caissons &amp; Structures Menuiserie
+                        {t('01. Caissons & Structures Menuiserie', '01. الصناديق وهياكل النجارة')}
                       </td>
                     </tr>
                     {devis.caissons.map((c) => {
@@ -314,7 +374,7 @@ ${clone.outerHTML}
                       );
                       return (
                         <tr key={c.id}>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-2.5 pe-3">
                             <div className="flex items-center gap-2.5">
                               {showPhotos && imgSrc && (
                                 <img
@@ -327,19 +387,21 @@ ${clone.outerHTML}
                               <div>
                                 <div className="font-medium text-[#1C1B18]">{c.label}</div>
                                 <div className="text-[11px] text-[#6E6A61]">
-                                  {mat?.label ?? 'Mélaminé 18mm'} · {c.widthCm} × {c.heightCm} ×{' '}
-                                  {c.depthCm} cm
+                                  {mat?.label ?? t('Mélaminé 18mm', 'ميلامين 18 ملم')} ·{' '}
+                                  <span dir="ltr">
+                                    {c.widthCm} × {c.heightCm} × {c.depthCm} cm
+                                  </span>
                                 </div>
                               </div>
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-end font-mono tabular-nums whitespace-nowrap" dir="ltr">
                             {c.quantity} u
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-end font-mono tabular-nums whitespace-nowrap" dir="ltr">
                             {formatMAD(unitClient)}
                           </td>
-                          <td className="py-2.5 pl-3 text-right font-mono font-medium tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 ps-3 text-end font-mono font-medium tabular-nums whitespace-nowrap" dir="ltr">
                             {formatMAD(unitClient * c.quantity)}
                           </td>
                         </tr>
@@ -356,11 +418,11 @@ ${clone.outerHTML}
                         colSpan={4}
                         className="py-2 px-2 font-semibold text-[#1C1B18] text-xs"
                       >
-                        02. Plan de travail &amp; Marbrerie
+                        {t('02. Plan de travail & Marbrerie', '02. سطح العمل والرخام')}
                       </td>
                     </tr>
                     <tr>
-                      <td className="py-2.5 pr-3">
+                      <td className="py-2.5 pe-3">
                         <div className="flex items-center gap-2.5">
                           {showPhotos && selectedMarble?.imageUrl && (
                             <img
@@ -372,26 +434,28 @@ ${clone.outerHTML}
                           )}
                           <div>
                             <div className="font-medium text-[#1C1B18]">
-                              {selectedMarble?.label ?? 'Plan de travail pierre'} (
+                              {selectedMarble?.label ?? t('Plan de travail pierre', 'سطح عمل رخام/كوارتز')} (
                               {selectedMarble?.origin})
                             </div>
                             <div className="text-[11px] text-[#6E6A61]">
-                              Surface totale facturée :{' '}
-                              {formatNumber(totals.marble.billedSurfaceM2, 2)} m² · Chant poli :{' '}
-                              {devis.marble.chantMl} ml · Plinthe : {devis.marble.plintheMl} ml ·
-                              Découpes : {devis.marble.decoupeEvierQty} évier,{' '}
-                              {devis.marble.decoupePlaqueQty} plaque
+                              {t('Surface totale facturée :', 'المساحة الإجمالية المفوترة:')}{' '}
+                              <span dir="ltr">{formatNumber(totals.marble.billedSurfaceM2, 2)} m²</span> ·{' '}
+                              {t('Chant poli :', 'الحافة المصقولة:')}{' '}
+                              <span dir="ltr">{devis.marble.chantMl} ml</span> · {t('Plinthe :', 'البلينت:')}{' '}
+                              <span dir="ltr">{devis.marble.plintheMl} ml</span> ·{' '}
+                              {t('Découpes :', 'الفتحات:')} {devis.marble.decoupeEvierQty} {t('évier', 'حوض')},{' '}
+                              {devis.marble.decoupePlaqueQty} {t('plaque', 'بلاك')}
                             </div>
                           </div>
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                        1 Ens.
+                      <td className="py-2.5 px-3 text-end font-mono tabular-nums whitespace-nowrap">
+                        {t('1 Ens.', '1 مجموعة')}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-end font-mono tabular-nums whitespace-nowrap" dir="ltr">
                         {formatMAD(totals.marble.clientPrice)}
                       </td>
-                      <td className="py-2.5 pl-3 text-right font-mono font-medium tabular-nums whitespace-nowrap">
+                      <td className="py-2.5 ps-3 text-end font-mono font-medium tabular-nums whitespace-nowrap" dir="ltr">
                         {formatMAD(totals.marble.clientPrice)}
                       </td>
                     </tr>
@@ -406,7 +470,10 @@ ${clone.outerHTML}
                         colSpan={4}
                         className="py-2 px-2 font-semibold text-[#1C1B18] text-xs"
                       >
-                        03. Façades, Portes &amp; Quincaillerie de ferrage
+                        {t(
+                          '03. Façades, Portes & Quincaillerie de ferrage',
+                          '03. الواجهات والأبواب ومفصلات التثبيت'
+                        )}
                       </td>
                     </tr>
                     {devis.doors.map((d) => {
@@ -420,7 +487,7 @@ ${clone.outerHTML}
                       );
                       return (
                         <tr key={d.id}>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-2.5 pe-3">
                             <div className="flex items-center gap-2.5">
                               {showPhotos && imgSrc && (
                                 <img
@@ -433,19 +500,22 @@ ${clone.outerHTML}
                               <div>
                                 <div className="font-medium text-[#1C1B18]">{d.label}</div>
                                 <div className="text-[11px] text-[#6E6A61]">
-                                  {d.code ? `Réf. ${d.code} · ` : ''}
-                                  {mat?.label} · {d.widthCm} × {d.heightCm} cm
+                                  {d.code ? `${t('Réf.', 'مرجع')} ${d.code} · ` : ''}
+                                  {mat?.label} ·{' '}
+                                  <span dir="ltr">
+                                    {d.widthCm} × {d.heightCm} cm
+                                  </span>
                                 </div>
                               </div>
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-end font-mono tabular-nums whitespace-nowrap" dir="ltr">
                             {d.quantity} u
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-end font-mono tabular-nums whitespace-nowrap" dir="ltr">
                             {formatMAD(unitClient)}
                           </td>
-                          <td className="py-2.5 pl-3 text-right font-mono font-medium tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 ps-3 text-end font-mono font-medium tabular-nums whitespace-nowrap" dir="ltr">
                             {formatMAD(unitClient * d.quantity)}
                           </td>
                         </tr>
@@ -454,18 +524,21 @@ ${clone.outerHTML}
 
                     {totals.hinges.sambleQty > 0 && (
                       <tr>
-                        <td className="py-2 pr-3">
+                        <td className="py-2 pe-3">
                           <div className="font-medium text-[#1C1B18]">
-                            Charnières hydrauliques Samble (Droite · amorties)
+                            {t(
+                              'Charnières hydrauliques Samble (Droite · amorties)',
+                              'مفصلات هيدروليك سامبل (مستقيمة بفرملة)'
+                            )}
                           </div>
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {totals.hinges.sambleQty} pcs
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {formatMAD(getHingeClientUnit('samble', 35))}
                         </td>
-                        <td className="py-2 pl-3 text-right font-mono font-medium tabular-nums">
+                        <td className="py-2 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                           {formatMAD(
                             totals.hinges.sambleQty * getHingeClientUnit('samble', 35)
                           )}
@@ -475,18 +548,21 @@ ${clone.outerHTML}
 
                     {totals.hinges.demiCoudeQty > 0 && (
                       <tr>
-                        <td className="py-2 pr-3">
+                        <td className="py-2 pe-3">
                           <div className="font-medium text-[#1C1B18]">
-                            Charnières hydrauliques Demi-Coudées (amorties)
+                            {t(
+                              'Charnières hydrauliques Demi-Coudées (amorties)',
+                              'مفصلات هيدروليك نصف معوجة (بفرملة)'
+                            )}
                           </div>
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {totals.hinges.demiCoudeQty} pcs
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {formatMAD(getHingeClientUnit('demi_coude', 38))}
                         </td>
-                        <td className="py-2 pl-3 text-right font-mono font-medium tabular-nums">
+                        <td className="py-2 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                           {formatMAD(
                             totals.hinges.demiCoudeQty * getHingeClientUnit('demi_coude', 38)
                           )}
@@ -496,18 +572,21 @@ ${clone.outerHTML}
 
                     {totals.hinges.coudeQty > 0 && (
                       <tr>
-                        <td className="py-2 pr-3">
+                        <td className="py-2 pe-3">
                           <div className="font-medium text-[#1C1B18]">
-                            Charnières hydrauliques Coudées (Encastrées · amorties)
+                            {t(
+                              'Charnières hydrauliques Coudées (Encastrées · amorties)',
+                              'مفصلات هيدروليك معوجة داخلة (بفرملة)'
+                            )}
                           </div>
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {totals.hinges.coudeQty} pcs
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {formatMAD(getHingeClientUnit('coude', 42))}
                         </td>
-                        <td className="py-2 pl-3 text-right font-mono font-medium tabular-nums">
+                        <td className="py-2 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                           {formatMAD(totals.hinges.coudeQty * getHingeClientUnit('coude', 42))}
                         </td>
                       </tr>
@@ -515,18 +594,21 @@ ${clone.outerHTML}
 
                     {totals.hinges.verinQty > 0 && (
                       <tr>
-                        <td className="py-2 pr-3">
+                        <td className="py-2 pe-3">
                           <div className="font-medium text-[#1C1B18]">
-                            Compas / Vérins hydrauliques pour portes abattantes
+                            {t(
+                              'Compas / Vérins hydrauliques pour portes abattantes',
+                              'جاك هيدروليك للأبواب القلابة'
+                            )}
                           </div>
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {totals.hinges.verinQty} pcs
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {formatMAD(getHingeClientUnit('verin', 145))}
                         </td>
-                        <td className="py-2 pl-3 text-right font-mono font-medium tabular-nums">
+                        <td className="py-2 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                           {formatMAD(totals.hinges.verinQty * getHingeClientUnit('verin', 145))}
                         </td>
                       </tr>
@@ -534,18 +616,21 @@ ${clone.outerHTML}
 
                     {totals.hinges.coulisseQty > 0 && (
                       <tr>
-                        <td className="py-2 pr-3">
+                        <td className="py-2 pe-3">
                           <div className="font-medium text-[#1C1B18]">
-                            Coulisses télescopiques Soft-Close (sortie totale)
+                            {t(
+                              'Coulisses télescopiques Soft-Close (sortie totale)',
+                              'سكك تيليسكوب Soft-Close للأدراج (فتح كامل)'
+                            )}
                           </div>
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
-                          {totals.hinges.coulisseQty} paires
+                        <td className="py-2 px-3 text-end font-mono tabular-nums">
+                          {totals.hinges.coulisseQty} {t('paires', 'زوج')}
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {formatMAD(getHingeClientUnit('coulisse', 185))}
                         </td>
-                        <td className="py-2 pl-3 text-right font-mono font-medium tabular-nums">
+                        <td className="py-2 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                           {formatMAD(
                             totals.hinges.coulisseQty * getHingeClientUnit('coulisse', 185)
                           )}
@@ -563,7 +648,7 @@ ${clone.outerHTML}
                         colSpan={4}
                         className="py-2 px-2 font-semibold text-[#1C1B18] text-xs"
                       >
-                        04. Accessoires &amp; Équipements BLAUER
+                        {t('04. Accessoires & Équipements BLAUER', '04. إكسسوارات ومعدات BLAUER')}
                       </td>
                     </tr>
                     {devis.blauer.map((b) => {
@@ -576,7 +661,7 @@ ${clone.outerHTML}
                       );
                       return (
                         <tr key={b.id}>
-                          <td className="py-2.5 pr-3">
+                          <td className="py-2.5 pe-3">
                             <div className="flex items-center gap-2.5">
                               {showPhotos && imgSrc && (
                                 <img
@@ -589,18 +674,18 @@ ${clone.outerHTML}
                               <div>
                                 <div className="font-medium text-[#1C1B18]">{b.label}</div>
                                 <div className="text-[11px] font-mono text-[#6E6A61]">
-                                  Réf. {b.code}
+                                  {t('Réf.', 'مرجع')} {b.code}
                                 </div>
                               </div>
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-end font-mono tabular-nums whitespace-nowrap">
                             {b.quantity} {b.unit}
                           </td>
-                          <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-end font-mono tabular-nums whitespace-nowrap" dir="ltr">
                             {formatMAD(unitClient)}
                           </td>
-                          <td className="py-2.5 pl-3 text-right font-mono font-medium tabular-nums whitespace-nowrap">
+                          <td className="py-2.5 ps-3 text-end font-mono font-medium tabular-nums whitespace-nowrap" dir="ltr">
                             {formatMAD(unitClient * b.quantity)}
                           </td>
                         </tr>
@@ -617,33 +702,40 @@ ${clone.outerHTML}
                         colSpan={4}
                         className="py-2 px-2 font-semibold text-[#1C1B18] text-xs"
                       >
-                        05. Installation, Pose &amp; Livraison
+                        {t('05. Installation, Pose & Livraison', '05. التركيب والتثبيت والتوصيل')}
                       </td>
                     </tr>
                     {totals.installation.clientPrice > 0 && (
                       <tr>
-                        <td className="py-2.5 pr-3 font-medium text-[#1C1B18]">
-                          Pose, réglage des façades et mise en service sur chantier
+                        <td className="py-2.5 pe-3 font-medium text-[#1C1B18]">
+                          {t(
+                            'Pose, réglage des façades et mise en service sur chantier',
+                            'التركيب وضبط الأبواب والتشغيل في عين المكان'
+                          )}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">1 Forfait</td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2.5 px-3 text-end font-mono">
+                          {t('1 Forfait', '1 باقة')}
+                        </td>
+                        <td className="py-2.5 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {formatMAD(totals.installation.clientPrice)}
                         </td>
-                        <td className="py-2.5 pl-3 text-right font-mono font-medium tabular-nums">
+                        <td className="py-2.5 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                           {formatMAD(totals.installation.clientPrice)}
                         </td>
                       </tr>
                     )}
                     {totals.transport.clientPrice > 0 && (
                       <tr>
-                        <td className="py-2.5 pr-3 font-medium text-[#1C1B18]">
-                          Transport &amp; manutention
+                        <td className="py-2.5 pe-3 font-medium text-[#1C1B18]">
+                          {t('Transport & manutention', 'النقل والشحن')}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono">1 Forfait</td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        <td className="py-2.5 px-3 text-end font-mono">
+                          {t('1 Forfait', '1 باقة')}
+                        </td>
+                        <td className="py-2.5 px-3 text-end font-mono tabular-nums" dir="ltr">
                           {formatMAD(totals.transport.clientPrice)}
                         </td>
-                        <td className="py-2.5 pl-3 text-right font-mono font-medium tabular-nums">
+                        <td className="py-2.5 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                           {formatMAD(totals.transport.clientPrice)}
                         </td>
                       </tr>
@@ -654,81 +746,82 @@ ${clone.outerHTML}
             </table>
           ) : (
             /* VUE SYNTHÈSE PAR LOTS */
-            <table className="w-full text-left border-collapse">
+            <table className="w-full text-start border-collapse">
               <thead>
                 <tr className="border-b border-[#1C1B18] text-[11px] font-semibold uppercase tracking-wider text-[#57534A]">
-                  <th className="py-2.5 pr-3">Lot / Prestation</th>
-                  <th className="py-2.5 px-3">Consistance</th>
-                  <th className="py-2.5 pl-3 text-right">Montant</th>
+                  <th className="py-2.5 pe-3 text-start">{t('Lot / Prestation', 'القسم / الخدمة')}</th>
+                  <th className="py-2.5 px-3 text-start">{t('Consistance', 'التفاصيل')}</th>
+                  <th className="py-2.5 ps-3 text-end">{t('Montant', 'المبلغ')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFECE5] text-xs">
                 {totals.caissons.clientPrice > 0 && (
                   <tr>
-                    <td className="py-3 pr-3 font-semibold text-[#1C1B18]">
-                      01. Caissons &amp; Structures sur mesure
+                    <td className="py-3 pe-3 font-semibold text-[#1C1B18]">
+                      {t('01. Caissons & Structures sur mesure', '01. الصناديق والهياكل حسب القياس')}
                     </td>
                     <td className="py-3 px-3 text-[#57534A]">
-                      {devis.caissons.reduce((s, c) => s + c.quantity, 0)} modules fabriqués en
-                      atelier
+                      {devis.caissons.reduce((s, c) => s + c.quantity, 0)}{' '}
+                      {t('modules fabriqués en atelier', 'وحدة مصنّعة في الورشة')}
                     </td>
-                    <td className="py-3 pl-3 text-right font-mono font-medium tabular-nums">
+                    <td className="py-3 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                       {formatMAD(totals.caissons.clientPrice)}
                     </td>
                   </tr>
                 )}
                 {totals.marble.clientPrice > 0 && (
                   <tr>
-                    <td className="py-3 pr-3 font-semibold text-[#1C1B18]">
-                      02. Plan de travail &amp; Marbrerie
+                    <td className="py-3 pe-3 font-semibold text-[#1C1B18]">
+                      {t('02. Plan de travail & Marbrerie', '02. سطح العمل والرخام')}
                     </td>
                     <td className="py-3 px-3 text-[#57534A]">
-                      {selectedMarble?.label} · {formatNumber(totals.marble.billedSurfaceM2, 2)} m²
-                      avec façonnage &amp; découpes
+                      {selectedMarble?.label} ·{' '}
+                      <span dir="ltr">{formatNumber(totals.marble.billedSurfaceM2, 2)} m²</span>{' '}
+                      {t('avec façonnage & découpes', 'مع الصقل والفتحات')}
                     </td>
-                    <td className="py-3 pl-3 text-right font-mono font-medium tabular-nums">
+                    <td className="py-3 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                       {formatMAD(totals.marble.clientPrice)}
                     </td>
                   </tr>
                 )}
                 {totals.doors.clientPrice + totals.hinges.clientPrice > 0 && (
                   <tr>
-                    <td className="py-3 pr-3 font-semibold text-[#1C1B18]">
-                      03. Façades, Portes &amp; Quincaillerie
+                    <td className="py-3 pe-3 font-semibold text-[#1C1B18]">
+                      {t('03. Façades, Portes & Quincaillerie', '03. الواجهات والأبواب والمفصلات')}
                     </td>
                     <td className="py-3 px-3 text-[#57534A]">
-                      {totals.doors.totalDoorsCount} portes (
-                      {formatNumber(totals.doors.totalSurfaceM2, 2)} m²) + charnières amorties &amp;
-                      coulisses
+                      {totals.doors.totalDoorsCount} {t('portes', 'باب')} (
+                      <span dir="ltr">{formatNumber(totals.doors.totalSurfaceM2, 2)} m²</span>){' '}
+                      {t('+ charnières amorties & coulisses', '+ مفصلات بفرملة وسكك')}
                     </td>
-                    <td className="py-3 pl-3 text-right font-mono font-medium tabular-nums">
+                    <td className="py-3 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                       {formatMAD(totals.doors.clientPrice + totals.hinges.clientPrice)}
                     </td>
                   </tr>
                 )}
                 {totals.blauer.clientPrice > 0 && (
                   <tr>
-                    <td className="py-3 pr-3 font-semibold text-[#1C1B18]">
-                      04. Équipements &amp; Accessoires BLAUER
+                    <td className="py-3 pe-3 font-semibold text-[#1C1B18]">
+                      {t('04. Équipements & Accessoires BLAUER', '04. تجهيزات وإكسسوارات BLAUER')}
                     </td>
                     <td className="py-3 px-3 text-[#57534A]">
-                      {devis.blauer.reduce((s, b) => s + b.quantity, 0)} accessoires d&apos;aménagement
-                      BLAUER
+                      {devis.blauer.reduce((s, b) => s + b.quantity, 0)}{' '}
+                      {t("accessoires d'aménagement BLAUER", 'إكسسوار تجهيز BLAUER')}
                     </td>
-                    <td className="py-3 pl-3 text-right font-mono font-medium tabular-nums">
+                    <td className="py-3 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                       {formatMAD(totals.blauer.clientPrice)}
                     </td>
                   </tr>
                 )}
                 {totals.installation.clientPrice + totals.transport.clientPrice > 0 && (
                   <tr>
-                    <td className="py-3 pr-3 font-semibold text-[#1C1B18]">
-                      05. Livraison &amp; Pose sur chantier
+                    <td className="py-3 pe-3 font-semibold text-[#1C1B18]">
+                      {t('05. Livraison & Pose sur chantier', '05. التوصيل والتركيب في الورش')}
                     </td>
                     <td className="py-3 px-3 text-[#57534A]">
-                      Transport, montage et ajustements finaux
+                      {t('Transport, montage et ajustements finaux', 'النقل والتركيب والضبط النهائي')}
                     </td>
-                    <td className="py-3 pl-3 text-right font-mono font-medium tabular-nums">
+                    <td className="py-3 ps-3 text-end font-mono font-medium tabular-nums" dir="ltr">
                       {formatMAD(totals.installation.clientPrice + totals.transport.clientPrice)}
                     </td>
                   </tr>
@@ -742,31 +835,43 @@ ${clone.outerHTML}
         <section className="print-break-inside-avoid pt-4 border-t border-[#1C1B18] grid grid-cols-1 sm:grid-cols-2 gap-8">
           <div className="space-y-2 text-xs text-[#57534A]">
             <div>
-              <span className="font-semibold text-[#1C1B18]">Délai de réalisation : </span>
+              <span className="font-semibold text-[#1C1B18]">
+                {t('Délai de réalisation :', 'مدة الإنجاز:')}{' '}
+              </span>
               {devis.client.deliveryDelay}
             </div>
             <div>
-              <span className="font-semibold text-[#1C1B18]">Conditions de paiement : </span>
+              <span className="font-semibold text-[#1C1B18]">
+                {t('Conditions de paiement :', 'شروط الأداء:')}{' '}
+              </span>
               {devis.client.paymentTerms}
             </div>
             <p className="text-[11px] text-[#6E6A61] pt-2 leading-relaxed">
-              Ce devis est établi sur la base des dimensions préliminaires. Les cotes définitives
-              seront relevées par notre technicien SK KOUZINA avant lancement en fabrication.
+              {t(
+                'Ce devis est établi sur la base des dimensions préliminaires. Les cotes définitives seront relevées par notre technicien SK KOUZINA avant lancement en fabrication.',
+                'تم إعداد هذا البيان التقديري بناءً على المقاسات الأولية. سيتم أخذ المقاسات النهائية من طرف تقني SK KOUZINA قبل الشروع في التصنيع.'
+              )}
             </p>
           </div>
 
           <div className="space-y-2 text-sm">
             <div className="flex justify-between text-[#57534A]">
-              <span>{devis.logistics.tvaPercent > 0 ? 'Total Brut HT' : 'Sous-total'}</span>
-              <span className="font-mono tabular-nums">
+              <span>
+                {devis.logistics.tvaPercent > 0
+                  ? t('Total Brut HT', 'المجموع الخام (HT)')
+                  : t('Sous-total', 'المجموع الفرعي')}
+              </span>
+              <span className="font-mono tabular-nums" dir="ltr">
                 {formatMAD(totals.subtotalClientBrutHT)}
               </span>
             </div>
 
             {totals.discountAmount > 0 && (
               <div className="flex justify-between text-[#9A6B32]">
-                <span>{devis.logistics.discountLabel || 'Remise commerciale'}</span>
-                <span className="font-mono tabular-nums">
+                <span>
+                  {devis.logistics.discountLabel || t('Remise commerciale', 'تخفيض تجاري')}
+                </span>
+                <span className="font-mono tabular-nums" dir="ltr">
                   - {formatMAD(totals.discountAmount)}
                 </span>
               </div>
@@ -775,25 +880,50 @@ ${clone.outerHTML}
             {devis.logistics.tvaPercent > 0 && (
               <>
                 <div className="flex justify-between text-[#57534A] pt-1 border-t border-[#EFECE5]">
-                  <span>Total Net HT</span>
-                  <span className="font-mono tabular-nums">
+                  <span>{t('Total Net HT', 'الصافي بدون ضريبة (HT)')}</span>
+                  <span className="font-mono tabular-nums" dir="ltr">
                     {formatMAD(totals.totalClientNetHT)}
                   </span>
                 </div>
                 <div className="flex justify-between text-[#57534A]">
-                  <span>TVA ({devis.logistics.tvaPercent}%)</span>
-                  <span className="font-mono tabular-nums">{formatMAD(totals.tvaAmount)}</span>
+                  <span>
+                    {t('TVA', 'الضريبة')} ({devis.logistics.tvaPercent}%)
+                  </span>
+                  <span className="font-mono tabular-nums" dir="ltr">
+                    {formatMAD(totals.tvaAmount)}
+                  </span>
                 </div>
               </>
             )}
 
             <div className="flex justify-between items-baseline pt-3 border-t-2 border-[#1C1B18] text-base font-bold text-[#1C1B18]">
               <span>
-                {devis.logistics.tvaPercent > 0 ? 'NET À PAYER TTC' : 'NET À PAYER'}
+                {devis.logistics.tvaPercent > 0
+                  ? t('TOTAL CLIENT TTC', 'المجموع الإجمالي (TTC)')
+                  : t('TOTAL CLIENT NET', 'المجموع الإجمالي للزبون')}
               </span>
-              <span className="text-xl font-mono tabular-nums text-[#1C1B18]">
+              <span className="text-xl font-mono tabular-nums text-[#1C1B18]" dir="ltr">
                 {formatMAD(totals.totalClientTTC)}
               </span>
+            </div>
+
+            <div className="mt-2 pt-2.5 border-t border-[#E5E3DD] space-y-1.5 text-sm">
+              <div className="flex justify-between text-[#16A34A]">
+                <span className="font-medium">
+                  {t('Avance reçue / التسبيق المدفوع', 'التسبيق المدفوع / Avance reçue')}
+                </span>
+                <span className="font-mono font-semibold tabular-nums" dir="ltr">
+                  - {formatMAD(totals.advancePaidMad)}
+                </span>
+              </div>
+              <div className="flex justify-between items-baseline bg-[#FAF9F6] border border-[#D4AF37]/60 rounded-md px-3 py-2 text-[#1C1B18] font-bold">
+                <span>
+                  {t('Reste à payer / الباقي بذمة الزبون', 'الباقي بذمة الزبون / Reste à payer')}
+                </span>
+                <span className="text-lg font-mono tabular-nums text-[#9A6B32]" dir="ltr">
+                  {formatMAD(totals.remainingToPayMad)}
+                </span>
+              </div>
             </div>
           </div>
         </section>
@@ -801,16 +931,23 @@ ${clone.outerHTML}
         {/* Signatures */}
         <footer className="print-break-inside-avoid mt-12 pt-6 border-t border-[#E5E3DD] grid grid-cols-2 gap-8 text-xs">
           <div>
-            <div className="font-semibold text-[#1C1B18]">Bon pour accord — Le Client</div>
+            <div className="font-semibold text-[#1C1B18]">
+              {t('Bon pour accord — Le Client', 'موافقة الزبون')}
+            </div>
             <div className="text-[11px] text-[#6E6A61] mt-0.5">
-              Date et signature précédée de la mention « Lu et approuvé »
+              {t(
+                'Date et signature précédée de la mention « Lu et approuvé »',
+                'التاريخ والتوقيع مسبوقاً بعبارة « قُرئ وصودق عليه »'
+              )}
             </div>
             <div className="h-20 mt-3 border border-dashed border-[#D6D3C9] rounded" />
           </div>
-          <div className="text-right">
-            <div className="font-semibold text-[#1C1B18]">Pour {tariffs.workshopName}</div>
+          <div className="text-end">
+            <div className="font-semibold text-[#1C1B18]">
+              {t('Pour', 'عن')} {tariffs.workshopName}
+            </div>
             <div className="text-[11px] text-[#6E6A61] mt-0.5">
-              Direction &amp; Atelier · Ain Chock, Casablanca
+              {t('Direction & Atelier · Ain Chock, Casablanca', 'الإدارة والورشة · عين الشق، الدار البيضاء')}
             </div>
             <div className="h-20 mt-3 border border-dashed border-[#D6D3C9] rounded" />
           </div>

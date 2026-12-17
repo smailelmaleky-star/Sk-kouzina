@@ -2,7 +2,17 @@ export type CaissonCategory =
   | 'caissons_bas'
   | 'caissons_hauts'
   | 'colonnes'
-  | 'dressing';
+  | 'dressing'
+  | 'placard'
+  | 'niche';
+
+export type WorkType = 'cuisine' | 'dressing' | 'placard' | 'niche';
+
+export type BackType = 'hdf_5mm' | 'panneau_8mm' | 'panneau_18mm' | 'none';
+
+export type BackMountMode = 'encastre' | 'applique' | 'rainure';
+
+export type CaissonShape = 'standard' | 'angle_l' | 'coin_ferme';
 
 export type CaissonPricingMode = 'unite' | 'm2' | 'ml';
 
@@ -121,6 +131,16 @@ export interface CaissonLine {
   quantity: number;
   pricingMode: CaissonPricingMode;
   unitPriceOverride: number | null; // null = calcul auto depuis tarif
+  withoutBack?: boolean;
+  backType?: BackType;
+  backMount?: BackMountMode;
+  topStyle?: 'traverses' | 'plafond';
+  hasSlidingDoors?: boolean;
+  moduleCount?: number;
+  caissonShape?: CaissonShape;
+  secondWidthCm?: number;
+  dividerCount?: number;
+  shelfCount?: number;
   imageUrl?: string;
 }
 
@@ -197,7 +217,12 @@ export interface ClientInfo {
   name: string;
   phone: string;
   address: string;
-  projectType: 'Cuisine sur mesure' | 'Dressing sur mesure' | 'Cuisine & Dressing';
+  projectType:
+    | 'Cuisine sur mesure'
+    | 'Dressing sur mesure'
+    | 'Placard sur mesure'
+    | 'Niche sur mesure'
+    | 'Cuisine & Dressing';
   reference: string;
   date: string;
   validityDays: number;
@@ -206,9 +231,110 @@ export interface ClientInfo {
   clientNotes: string;
 }
 
+export type ContractForme = '' | 'L' | 'U' | 'droite' | 'dressing';
+
+export interface ContractDetails {
+  cinClient: string;
+  cinArtisan: string;
+  ice: string;
+  forme: ContractForme;
+  materiaux: string;
+  materiauxEdited?: boolean;
+  delai: string;
+  lieu: string;
+  dismantleOldKitchen: boolean;
+}
+
+export interface DebitagePiece {
+  id: string;
+  sourceType: 'caisson' | 'door' | 'manual';
+  sourceId?: string;
+  sourceLabel: string;
+  partName: string;
+  materialName: string;
+  lengthMm: number;
+  widthMm: number;
+  quantity: number;
+  chantLong: 0 | 1 | 2;
+  chantLarge: 0 | 1 | 2;
+  note?: string;
+}
+
+export interface DebitageSheetSettings {
+  sheetLengthMm: number;
+  sheetWidthMm: number;
+  wastePercent: number;
+  panelThicknessMm: number;
+  panelPriceMad?: number;
+  chantPricePerMlMad?: number;
+}
+
+export interface DebitageCaissonOverride {
+  included: boolean;
+  heightMm?: number;
+  widthMm?: number;
+  depthMm?: number;
+  quantity?: number;
+  topStyle?: 'traverses' | 'plafond';
+  shelfCount?: number;
+  dividerCount?: number;
+  withoutBack?: boolean;
+  backType?: BackType;
+  backMount?: BackMountMode;
+  hasSlidingDoors?: boolean;
+  moduleCount?: number;
+  caissonShape?: CaissonShape;
+  secondWidthMm?: number;
+  customPieces?: DebitagePiece[];
+}
+
+export interface DebitageDoorOverride {
+  included: boolean;
+  heightMm?: number;
+  widthMm?: number;
+  quantity?: number;
+}
+
+export interface DebitageState {
+  workType?: WorkType;
+  defaultBackType?: BackType;
+  customized?: boolean;
+  pieces: DebitagePiece[];
+  settings: DebitageSheetSettings;
+  caissonOverrides?: Record<string, DebitageCaissonOverride>;
+  doorOverrides?: Record<string, DebitageDoorOverride>;
+}
+
+export type ProjectStatus = 'en_attente' | 'confirme' | 'en_fabrication' | 'pose';
+
+export type PaymentMethod = 'Espèces' | 'Virement' | 'Chèque';
+
+export interface PaymentTrancheRecord {
+  id: 'commande' | 'livraison' | 'pose';
+  percent: 50 | 30 | 20;
+  paidAmount: number;
+  date: string;
+  method: PaymentMethod;
+  note?: string;
+}
+
+export interface ProjectPayments {
+  tranches: [PaymentTrancheRecord, PaymentTrancheRecord, PaymentTrancheRecord];
+}
+
+export interface WorkshopProfitability {
+  woodAndChantCostOverride: number | null;
+  marbleCostMad: number;
+  blauerCostMad: number;
+  laborCostMad: number;
+  transportMiscCostMad: number;
+  notes?: string;
+}
+
 export interface DevisDocument {
   id: string;
   updatedAt: string;
+  status?: ProjectStatus;
   client: ClientInfo;
   caissons: CaissonLine[];
   marble: MarbleConfig;
@@ -216,6 +342,11 @@ export interface DevisDocument {
   hingeExtras: HingeAdjustment;
   blauer: BlauerLine[];
   logistics: QuoteLogistics;
+  contract?: ContractDetails;
+  debitage?: DebitageState;
+  profitability?: WorkshopProfitability;
+  payments?: ProjectPayments;
+  advancePaidMad?: number;
 }
 
 export interface LineCostSummary {
@@ -237,12 +368,16 @@ export interface DevisTotals {
   blauer: LineCostSummary;
   installation: LineCostSummary;
   transport: LineCostSummary;
+  internalLaborCost: number;
+  internalTransportCost: number;
   totalAtelierCost: number;
   subtotalClientBrutHT: number;
   discountAmount: number;
   totalClientNetHT: number;
   tvaAmount: number;
   totalClientTTC: number;
+  advancePaidMad: number;
+  remainingToPayMad: number;
   workshopMarginAmount: number;
   effectiveMarginPercent: number;
 }

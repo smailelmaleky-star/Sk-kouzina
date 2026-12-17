@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Camera,
   Plus,
   Trash2,
   Wand2,
@@ -12,8 +13,15 @@ import {
   User,
   Search,
   ScanLine,
+  Ruler,
 } from 'lucide-react';
 import {
+  createDefaultDebitageState,
+  createDefaultPayments,
+  createDefaultProfitability,
+} from '../data/defaults';
+import {
+  BackType,
   BlauerLine,
   CaissonCategory,
   CaissonLine,
@@ -22,11 +30,12 @@ import {
   DevisTotals,
   DoorLine,
   HingeType,
+  PaymentTrancheRecord,
   TariffCatalog,
+  WorkType,
+  WorkshopProfitability,
 } from '../types/devis';
 import {
-  CAISSON_CATEGORY_LABELS,
-  HINGE_TYPE_LABELS,
   formatMAD,
   formatNumber,
   getBlauerUnitAtelierCost,
@@ -35,8 +44,28 @@ import {
   getDoorUnitAtelierCost,
   recommendedHingesForHeight,
 } from '../utils/calculations';
+import {
+  WORK_TYPE_RULES,
+  applySketchImportToDevis,
+  detectCaissonShapeAndWing2,
+  getDefaultBackMountMode,
+  getDefaultShelfCount,
+  getDefaultShelfCountByHeight,
+  getDefaultTopStyleForCaisson,
+  inferWorkTypeFromDevis,
+  setWorkTypeOnDevis,
+} from '../utils/debitage';
+import {
+  getBlauerCategoryLabel,
+  getCaissonCategoryLabel,
+  getHingeTypeLabel,
+  useLanguage,
+} from '../utils/i18n';
 import { ProductImageSlot } from './ProductImageSlot';
 import { CaissonScannerModal } from './CaissonScannerModal';
+import { SketchScannerModal } from './SketchScannerModal';
+import { Configurator2DModal, Configurator2DPayload } from './Configurator2DModal';
+import { NullableNumericInput, NumericInput } from './NumericInput';
 
 interface SectionCommonProps {
   devis: DevisDocument;
@@ -50,6 +79,7 @@ interface SectionCommonProps {
  * 1. CLIENT & PROJET
  * ========================================================================== */
 export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate }) => {
+  const { t } = useLanguage();
   const { client } = devis;
   const setClient = (patch: Partial<typeof client>) =>
     onUpdate((prev) => ({
@@ -63,33 +93,34 @@ export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate })
       <div className="border-b border-[#E5E3DD] pb-4">
         <div className="flex items-center gap-2 text-xs text-[#6E6A61]">
           <User className="w-3.5 h-3.5 text-[#9A6B32]" />
-          <span>Informations Client &amp; Dossier</span>
+          <span>{t('Informations Client & Dossier', 'معلومات الزبون والملف')}</span>
         </div>
         <h2 className="text-xl font-semibold text-[#1C1B18] mt-1">
-          Coordonnées du projet &amp; conditions
+          {t('Coordonnées du projet & conditions', 'بيانات المشروع والشروط')}
         </h2>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-            Nom complet du client / Entreprise
+            {t('Nom complet du client / Entreprise', 'الاسم الكامل للزبون / الشركة')}
           </label>
           <input
             type="text"
             value={client.name}
             onChange={(e) => setClient({ name: e.target.value })}
-            placeholder="Ex: M. Karim Bennani"
+            placeholder={t('Ex: M. Karim Bennani', 'مثال: السيد كريم بناني')}
             className="w-full px-3 py-2 text-sm bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32] focus:ring-1 focus:ring-[#9A6B32]"
           />
         </div>
 
         <div>
           <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-            Téléphone
+            {t('Téléphone', 'الهاتف')}
           </label>
           <input
             type="text"
+            dir="ltr"
             value={client.phone}
             onChange={(e) => setClient({ phone: e.target.value })}
             placeholder="06 00 00 00 00"
@@ -99,20 +130,20 @@ export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate })
 
         <div className="md:col-span-2">
           <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-            Adresse du chantier / Quartier
+            {t('Adresse du chantier / Quartier', 'عنوان الورش / الحي')}
           </label>
           <input
             type="text"
             value={client.address}
             onChange={(e) => setClient({ address: e.target.value })}
-            placeholder="Ex: Ain Chock, Californie, Casablanca"
+            placeholder={t('Ex: Ain Chock, Californie, Casablanca', 'مثال: عين الشق، كاليفورنيا، الدار البيضاء')}
             className="w-full px-3 py-2 text-sm bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32] focus:ring-1 focus:ring-[#9A6B32]"
           />
         </div>
 
         <div>
           <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-            Type de réalisation
+            {t('Type de réalisation', 'نوع المشروع')}
           </label>
           <select
             value={client.projectType}
@@ -123,19 +154,22 @@ export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate })
             }
             className="w-full px-3 py-2 text-sm bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
           >
-            <option value="Cuisine sur mesure">Cuisine sur mesure</option>
-            <option value="Dressing sur mesure">Dressing sur mesure</option>
-            <option value="Cuisine & Dressing">Cuisine &amp; Dressing</option>
+            <option value="Cuisine sur mesure">{t('Cuisine sur mesure', 'مطبخ حسب القياس')}</option>
+            <option value="Dressing sur mesure">{t('Dressing sur mesure', 'دريسينغ حسب القياس')}</option>
+            <option value="Placard sur mesure">{t('Placard sur mesure', 'بلاكار حسب القياس')}</option>
+            <option value="Niche sur mesure">{t('Niche sur mesure', 'نيش حسب القياس')}</option>
+            <option value="Cuisine & Dressing">{t('Cuisine & Dressing', 'مطبخ ودريسينغ')}</option>
           </select>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-              Référence Devis
+              {t('Référence Devis', 'مرجع الفاتورة')}
             </label>
             <input
               type="text"
+              dir="ltr"
               value={client.reference}
               onChange={(e) => setClient({ reference: e.target.value })}
               className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
@@ -143,7 +177,7 @@ export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate })
           </div>
           <div>
             <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-              Date d&apos;édition
+              {t("Date d'édition", 'تاريخ التحرير')}
             </label>
             <input
               type="date"
@@ -156,7 +190,7 @@ export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate })
 
         <div>
           <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-            Délai de fabrication &amp; pose
+            {t('Délai de fabrication & pose', 'مدة التصنيع والتركيب')}
           </label>
           <input
             type="text"
@@ -168,20 +202,24 @@ export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate })
 
         <div>
           <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-            Validité du devis (jours)
+            {t('Validité du devis (jours)', 'صلاحية الفاتورة (بالأيام)')}
           </label>
-          <input
-            type="number"
+          <NumericInput
             min={1}
+            minOnBlur={1}
+            fallbackOnBlur={1}
             value={client.validityDays}
-            onChange={(e) => setClient({ validityDays: Number(e.target.value) || 15 })}
+            onChange={(val) => setClient({ validityDays: val })}
             className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
           />
         </div>
 
         <div className="md:col-span-2">
           <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-            Modalités de règlement (affichées sur le devis client)
+            {t(
+              'Modalités de règlement (affichées sur le devis client)',
+              'شروط الأداء (تظهر في فاتورة الزبون)'
+            )}
           </label>
           <input
             type="text"
@@ -193,13 +231,19 @@ export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate })
 
         <div className="md:col-span-2">
           <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-            Observations &amp; descriptif général (affiché sur le devis client)
+            {t(
+              'Observations & descriptif général (affiché sur le devis client)',
+              'ملاحظات ووصف عام (يظهر في فاتورة الزبون)'
+            )}
           </label>
           <textarea
             rows={3}
             value={client.clientNotes}
             onChange={(e) => setClient({ clientNotes: e.target.value })}
-            placeholder="Ex: Finitions, coloris retenus, contraintes techniques d'installation..."
+            placeholder={t(
+              "Ex: Finitions, coloris retenus, contraintes techniques d'installation...",
+              'مثال: التشطيبات، الألوان المختارة، ملاحظات التركيب...'
+            )}
             className="w-full px-3 py-2 text-sm bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
           />
         </div>
@@ -224,6 +268,15 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
     tariffs.caissonPresets[0]?.id ?? ''
   );
   const [scannerOpen, setScannerOpen] = useState<boolean>(false);
+  const [sketchScannerOpen, setSketchScannerOpen] = useState<boolean>(false);
+  const [configuratorOpen, setConfiguratorOpen] = useState<boolean>(false);
+  const { lang, t } = useLanguage();
+
+  const debitageState = devis.debitage ?? createDefaultDebitageState();
+  const workType: WorkType = debitageState.workType ?? inferWorkTypeFromDevis(devis);
+  const workRules = WORK_TYPE_RULES[workType];
+  const projectDefaultBackType: BackType =
+    debitageState.defaultBackType ?? (workType === 'niche' ? 'none' : 'hdf_5mm');
 
   const marginFactor = 1 + Math.max(0, devis.logistics.marginPercent) / 100;
   const priceBasis = tariffs.defaultSettings.caissonPriceBasis ?? 'ttc';
@@ -270,6 +323,8 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
   const addPresetCaisson = (presetId: string) => {
     const preset = tariffs.caissonPresets.find((p) => p.id === presetId);
     if (!preset) return;
+    const resolvedBack: BackType =
+      preset.category === 'niche' ? 'none' : projectDefaultBackType;
     const newLine: CaissonLine = {
       id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       presetId: preset.id,
@@ -282,6 +337,13 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
       quantity: 1,
       pricingMode: preset.pricingMode,
       unitPriceOverride: null,
+      backType: resolvedBack,
+      withoutBack: resolvedBack === 'none',
+      backMount: getDefaultBackMountMode(resolvedBack),
+      topStyle: getDefaultTopStyleForCaisson({
+        category: preset.category,
+        label: preset.label,
+      }),
     };
     onUpdate((prev) => ({
       ...prev,
@@ -291,18 +353,44 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
   };
 
   const addCustomCaisson = () => {
-    const cat: CaissonCategory = activeCategory === 'all' ? 'caissons_bas' : activeCategory;
+    const cat: CaissonCategory =
+      activeCategory === 'all' ? workRules.defaultCategory : activeCategory;
+    const ruleForCat =
+      cat === 'niche'
+        ? WORK_TYPE_RULES.niche
+        : cat === 'placard'
+          ? WORK_TYPE_RULES.placard
+          : cat === 'dressing'
+            ? WORK_TYPE_RULES.dressing
+            : null;
+    const resolvedBack: BackType =
+      cat === 'niche' ? 'none' : projectDefaultBackType;
     const newLine: CaissonLine = {
       id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      label: 'Caisson sur mesure',
+      label:
+        cat === 'niche'
+          ? t('Niche sur mesure', 'نيش حسب القياس')
+          : cat === 'placard'
+            ? t('Placard sur mesure', 'بلاكار حسب القياس')
+            : cat === 'dressing'
+              ? t('Dressing sur mesure', 'دريسينغ حسب القياس')
+              : t('Caisson Normal sur mesure', 'صندوق عادي حسب القياس'),
       category: cat,
       materialId: tariffs.materials[0]?.id ?? 'mat_melamine_std',
-      widthCm: 80,
-      heightCm: cat === 'dressing' ? 240 : 72,
-      depthCm: cat === 'caissons_hauts' ? 35 : 58,
+      widthCm: ruleForCat ? Math.round(ruleForCat.defaultWidthMm / 10) : 80,
+      heightCm: ruleForCat ? Math.round(ruleForCat.defaultHeightMm / 10) : 70,
+      depthCm: ruleForCat
+        ? Math.round(ruleForCat.defaultDepthMm / 10)
+        : cat === 'caissons_hauts'
+          ? 33
+          : 58,
       quantity: 1,
       pricingMode: 'm2',
       unitPriceOverride: null,
+      backType: resolvedBack,
+      withoutBack: resolvedBack === 'none',
+      backMount: getDefaultBackMountMode(resolvedBack),
+      topStyle: 'plafond',
     };
     onUpdate((prev) => ({
       ...prev,
@@ -312,11 +400,104 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
   };
 
   const updateCaisson = (id: string, patch: Partial<CaissonLine>) => {
-    onUpdate((prev) => ({
-      ...prev,
-      updatedAt: new Date().toISOString(),
-      caissons: prev.caissons.map((c) => (c.id === id ? { ...c, ...patch } : c)),
-    }));
+    onUpdate((prev) => {
+      const nextCaissons = prev.caissons.map((c) =>
+        c.id === id ? { ...c, ...patch } : c
+      );
+      const deb = prev.debitage;
+      if (!deb) {
+        return {
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          caissons: nextCaissons,
+        };
+      }
+      const existingOv = deb.caissonOverrides?.[id];
+      const hasStructSync =
+        patch.backType !== undefined ||
+        patch.withoutBack !== undefined ||
+        patch.backMount !== undefined ||
+        patch.topStyle !== undefined ||
+        patch.shelfCount !== undefined ||
+        patch.dividerCount !== undefined ||
+        patch.heightCm !== undefined ||
+        patch.widthCm !== undefined ||
+        patch.depthCm !== undefined ||
+        patch.quantity !== undefined;
+
+      if (!hasStructSync || !existingOv) {
+        return {
+          ...prev,
+          updatedAt: new Date().toISOString(),
+          caissons: nextCaissons,
+        };
+      }
+
+      const nextOv = { ...existingOv };
+      if (patch.backType !== undefined) nextOv.backType = patch.backType;
+      if (patch.withoutBack !== undefined) nextOv.withoutBack = patch.withoutBack;
+      if (patch.backMount !== undefined) nextOv.backMount = patch.backMount;
+      if (patch.topStyle !== undefined) nextOv.topStyle = patch.topStyle;
+      if (patch.shelfCount !== undefined) nextOv.shelfCount = patch.shelfCount;
+      if (patch.dividerCount !== undefined) nextOv.dividerCount = patch.dividerCount;
+      if (patch.heightCm !== undefined) nextOv.heightMm = Math.round(patch.heightCm * 10);
+      if (patch.widthCm !== undefined) nextOv.widthMm = Math.round(patch.widthCm * 10);
+      if (patch.depthCm !== undefined) nextOv.depthMm = Math.round(patch.depthCm * 10);
+      if (patch.quantity !== undefined) nextOv.quantity = patch.quantity;
+      delete nextOv.customPieces;
+
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        caissons: nextCaissons,
+        debitage: {
+          ...deb,
+          caissonOverrides: {
+            ...(deb.caissonOverrides ?? {}),
+            [id]: nextOv,
+          },
+        },
+      };
+    });
+  };
+
+  const handleSelectProjectDefaultBack = (nextBack: BackType, applyToAll = false) => {
+    onUpdate((prev) => {
+      const currentDeb = prev.debitage ?? createDefaultDebitageState();
+      const nextOverrides = { ...(currentDeb.caissonOverrides ?? {}) };
+      const nextMount = getDefaultBackMountMode(nextBack);
+      const nextCaissons = applyToAll
+        ? prev.caissons.map((c) => {
+            if (nextOverrides[c.id]) {
+              const updatedOv = {
+                ...nextOverrides[c.id],
+                backType: nextBack,
+                withoutBack: nextBack === 'none',
+                backMount: nextMount,
+              };
+              delete updatedOv.customPieces;
+              nextOverrides[c.id] = updatedOv;
+            }
+            return {
+              ...c,
+              backType: nextBack,
+              withoutBack: nextBack === 'none',
+              backMount: nextMount,
+            };
+          })
+        : prev.caissons;
+
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        caissons: nextCaissons,
+        debitage: {
+          ...currentDeb,
+          defaultBackType: nextBack,
+          caissonOverrides: nextOverrides,
+        },
+      };
+    });
   };
 
   const removeCaisson = (id: string) => {
@@ -335,25 +516,150 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
     }));
   };
 
+  const handleSelectWorkType = (nextType: WorkType) => {
+    onUpdate((prev) =>
+      setWorkTypeOnDevis(prev, nextType, {
+        adaptDoorsForWorkType: true,
+        syncProjectType: true,
+      })
+    );
+  };
+
+  const handleImportFromSketch = (payload: Parameters<typeof applySketchImportToDevis>[1]) => {
+    onUpdate((prev) => applySketchImportToDevis(prev, payload));
+  };
+
+  const handleSendFromConfigurator2D = (payload: Configurator2DPayload) => {
+    onUpdate((prev) =>
+      applySketchImportToDevis(prev, {
+        workType: payload.workType,
+        caissons: payload.caissons,
+        overrides: payload.overrides,
+        manualPieces: [],
+        doors: payload.doors,
+        doorOverrides: payload.doorOverrides,
+        blauerLines: payload.blauerLines,
+        verinQtyDelta: payload.verinQtyDelta,
+        replaceExisting: false,
+      })
+    );
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E5E3DD] pb-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-[#6E6A61]">
             <Layers className="w-3.5 h-3.5 text-[#9A6B32]" />
-            <span>Structures &amp; Menuiserie</span>
+            <span>{t('Structures & Menuiserie', 'الهياكل والنجارة')}</span>
             <span aria-hidden="true">·</span>
-            <span>{devis.caissons.reduce((s, c) => s + c.quantity, 0)} modules</span>
+            <span>
+              {devis.caissons.reduce((s, c) => s + c.quantity, 0)} {t('modules', 'وحدة')}
+            </span>
           </div>
           <h2 className="text-xl font-semibold text-[#1C1B18] mt-1">
-            Caissons Cuisine &amp; Dressing
+            {t(
+              'Caissons Cuisine, Dressing, Placard & Niche',
+              'صناديق المطبخ، الدريسينغ، البلاكار والنيش'
+            )}
           </h2>
         </div>
-        <div className="text-right">
-          <div className="text-xs text-[#6E6A61]">Sous-total Client</div>
-          <div className="text-lg font-mono font-semibold tabular-nums text-[#1C1B18]">
+        <div className="text-end">
+          <div className="text-xs text-[#6E6A61]">{t('Sous-total Client', 'مجموع الزبون')}</div>
+          <div className="text-lg font-mono font-semibold tabular-nums text-[#1C1B18]" dir="ltr">
             {formatMAD(totals.caissons.clientPrice)}
           </div>
+        </div>
+      </div>
+
+      {/* Work Type & Default Back Thickness Selector */}
+      <div className="bg-[#141311] text-[#F5F3EE] rounded-lg p-3.5 border border-[#2A2823] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-[#A8A398]">
+              {t("Type d'ouvrage :", 'نوع العمل :')}
+            </span>
+            {(['cuisine', 'dressing', 'placard', 'niche'] as WorkType[]).map((wt) => {
+              const rule = WORK_TYPE_RULES[wt];
+              const active = workType === wt;
+              return (
+                <button
+                  key={wt}
+                  type="button"
+                  onClick={() => handleSelectWorkType(wt)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#C49A5C] text-[#141311] border-[#C49A5C]'
+                      : 'bg-[#1E1C18] text-[#E8E4DA] border-[#38352E] hover:border-[#C49A5C]/60'
+                  }`}
+                >
+                  {rule.labelFr} / {rule.labelAr}
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-[11px] text-[#E6C58D]">
+            {workType === 'niche'
+              ? t(
+                  'Règles Niche : P = 300 mm · Sans portes par défaut · Sans fond arrière activable · Chant 1L façade',
+                  'قواعد نيش: العمق 300 مم · بدون أبواب افتراضياً · بدون داريير قابل للتفعيل · الشريط 1L للواجهة'
+                )
+              : workType === 'placard'
+                ? t(
+                    'Règles Placard : P = 600 mm · Plafond plein · Chant 1L façade',
+                    'قواعد بلاكار: العمق 600 مم · سقف كامل · الشريط 1L للواجهة'
+                  )
+                : workType === 'dressing'
+                  ? t(
+                      'Règles Dressing : H = 2400 mm · P = 600 mm · Chant 1L façade',
+                      'قواعد دريسينغ: الارتفاع 2400 مم · العمق 600 مم · الشريط 1L للواجهة'
+                    )
+                  : t(
+                      'Normal : Haut + Bas + Étagères (2 si H=70cm) · Traverses : Plaque / Évier uniquement · Coin L : Haut + Bas',
+                      'عادي: أعلى + أسفل + رفوف (2 لـ 70سم) · العوارض: بلاك / حوض فقط · زاوية L: أعلى + أسفل'
+                    )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#2A2823]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-[#A8A398] me-1">
+              {t('Fond / Dos projet (الداريير) :', 'داريير المشروع (سمك الظهر) :')}
+            </span>
+            {(
+              [
+                ['hdf_5mm', 'HDF 5mm'],
+                ['panneau_8mm', 'Panneau 8mm'],
+                ['panneau_18mm', `Panneau ${debitageState.settings.panelThicknessMm}mm`],
+                ['none', t('Sans fond', 'بدون داريير')],
+              ] as [BackType, string][]
+            ).map(([bKey, bLabel]) => {
+              const active = projectDefaultBackType === bKey;
+              return (
+                <button
+                  key={bKey}
+                  type="button"
+                  onClick={() => handleSelectProjectDefaultBack(bKey, false)}
+                  className={`px-2.5 py-1 text-[11px] font-medium rounded border transition-colors ${
+                    active
+                      ? 'bg-[#C49A5C] text-[#141311] border-[#C49A5C] font-semibold'
+                      : 'bg-[#1E1C18] text-[#E8E4DA] border-[#38352E] hover:border-[#C49A5C]/60'
+                  }`}
+                >
+                  {bLabel}
+                </button>
+              );
+            })}
+          </div>
+          {devis.caissons.length > 0 && (
+            <button
+              type="button"
+              onClick={() => handleSelectProjectDefaultBack(projectDefaultBackType, true)}
+              className="px-2.5 py-1 text-[11px] font-medium text-[#E6C58D] bg-[#24221E] hover:bg-[#2F2D28] border border-[#C49A5C]/40 rounded transition-colors"
+            >
+              {t('Appliquer ce fond à tous les caissons', 'تطبيق على جميع الصناديق')}
+            </button>
+          )}
         </div>
       </div>
 
@@ -368,9 +674,11 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
               : 'text-[#57534A] hover:text-[#1C1B18]'
           }`}
         >
-          Toutes catégories
+          {t('Toutes catégories', 'جميع الفئات')}
         </button>
-        {(Object.keys(CAISSON_CATEGORY_LABELS) as CaissonCategory[]).map((cat) => (
+        {(
+          ['caissons_bas', 'caissons_hauts', 'colonnes', 'dressing', 'placard', 'niche'] as CaissonCategory[]
+        ).map((cat) => (
           <button
             key={cat}
             type="button"
@@ -381,7 +689,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
                 : 'text-[#57534A] hover:text-[#1C1B18]'
             }`}
           >
-            {CAISSON_CATEGORY_LABELS[cat]}
+            {getCaissonCategoryLabel(cat, lang)}
           </button>
         ))}
       </div>
@@ -390,18 +698,23 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
       <div className="bg-[#F4F2EC] p-3 rounded-lg border border-[#E5E3DD] space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="relative flex-1 min-w-[200px]">
-            <Search className="w-3.5 h-3.5 text-[#78746B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[#78746B] absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={presetSearch}
               onChange={(e) => setPresetSearch(e.target.value)}
-              placeholder="Filtrer Fancy Wood : 600, 800, evier, four, en L..."
-              className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              placeholder={t(
+                'Filtrer Fancy Wood : 600, 800, evier, four, en L...',
+                'ابحث في Fancy Wood: 600، 800، evier، four، en L...'
+              )}
+              className="w-full ps-8 pe-3 py-2 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
             />
           </div>
           {onUpdateTariffs && (
             <div className="inline-flex items-center gap-1 p-1 bg-[#E7E3D9] rounded-md text-[11px]">
-              <span className="px-2 text-[#57534A] font-medium">Base Fancy Wood :</span>
+              <span className="px-2 text-[#57534A] font-medium">
+                {t('Base Fancy Wood :', 'تعريفة Fancy Wood:')}
+              </span>
               <button
                 type="button"
                 onClick={() => switchCaissonBasis('ttc')}
@@ -435,7 +748,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
             className="w-full sm:flex-1 min-w-0 px-3 py-2.5 text-sm bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
           >
             {filteredPresets.length === 0 ? (
-              <option value="">Aucun caisson trouvé</option>
+              <option value="">{t('Aucun caisson trouvé', 'لم يتم العثور على أي صندوق')}</option>
             ) : (
               filteredPresets.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -452,7 +765,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium text-white bg-[#1C1B18] hover:bg-[#33312C] disabled:opacity-40 rounded-md transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial"
           >
             <Plus className="w-3.5 h-3.5" />
-            Ajouter ce caisson
+            {t('Ajouter ce caisson', 'إضافة هذا الصندوق')}
           </button>
           <button
             type="button"
@@ -460,15 +773,31 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#1C1B18] bg-white border border-[#DCD9D0] hover:bg-[#FAF9F6] rounded-md transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            Ligne sur mesure (m²)
+            {t('Ligne sur mesure (m²)', 'سطر حسب القياس (م²)')}
           </button>
           <button
             type="button"
             onClick={() => setScannerOpen(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#141311] bg-[#C49A5C] hover:bg-[#D4AD70] rounded-md transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#141311] bg-[#C49A5C] hover:bg-[#D4AD70] rounded-md transition-colors whitespace-nowrap shrink-0"
           >
             <ScanLine className="w-3.5 h-3.5" />
-            Scanner photo
+            {t('Scanner photo', 'مسح صورة')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfiguratorOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#141311] bg-[#D4AF37] hover:bg-[#E2BE48] rounded-md transition-colors whitespace-nowrap shrink-0 shadow-xs"
+          >
+            <Ruler className="w-3.5 h-3.5" />
+            {'📐 مصمم المقاسات والرسم التلقائي / Configurateur 2D & 3D'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSketchScannerOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#E6C58D] bg-[#141311] hover:bg-[#24221E] border border-[#C49A5C]/60 rounded-md transition-colors whitespace-nowrap shrink-0"
+          >
+            <Camera className="w-3.5 h-3.5 text-[#C49A5C]" />
+            {'📷 سكان كروكي أو ورقة تقطيع'}
           </button>
         </div>
       </div>
@@ -477,16 +806,35 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
       {visibleCaissons.length === 0 ? (
         <div className="text-center py-12 border border-dashed border-[#D6D3C9] rounded-lg bg-white">
           <p className="text-sm text-[#57534A]">
-            Aucun caisson dans cette catégorie pour le moment.
+            {t(
+              'Aucun caisson dans cette catégorie pour le moment.',
+              'لا يوجد أي صندوق في هذه الفئة حالياً.'
+            )}
           </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setConfiguratorOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#141311] bg-[#D4AF37] hover:bg-[#E2BE48] rounded-md transition-colors"
+            >
+              <Ruler className="w-3.5 h-3.5" />
+              {'📐 مصمم المقاسات والرسم التلقائي / Configurateur 2D & 3D'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSketchScannerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#E6C58D] bg-[#141311] hover:bg-[#24221E] border border-[#C49A5C] rounded-md transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5 text-[#C49A5C]" />
+              {'📷 سكان كروكي أو ورقة تقطيع'}
+            </button>
             <button
               type="button"
               onClick={() => setScannerOpen(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#141311] bg-[#C49A5C] hover:bg-[#D4AD70] rounded-md transition-colors"
             >
               <ScanLine className="w-3.5 h-3.5" />
-              Scanner une feuille de caissons
+              {t('Scanner une feuille de caissons', 'مسح ورقة الصناديق')}
             </button>
             <button
               type="button"
@@ -494,7 +842,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#1C1B18] hover:bg-[#33312C] rounded-md transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              Ajouter un premier caisson
+              {t('Ajouter un premier caisson', 'إضافة أول صندوق')}
             </button>
           </div>
         </div>
@@ -539,9 +887,9 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
                       }
                       className="px-2.5 py-1 text-xs bg-[#F8F7F4] border border-[#DCD9D0] rounded-md text-[#57534A]"
                     >
-                      {(Object.keys(CAISSON_CATEGORY_LABELS) as CaissonCategory[]).map((k) => (
+                      {(['caissons_bas', 'caissons_hauts', 'colonnes', 'dressing', 'placard', 'niche'] as CaissonCategory[]).map((k) => (
                         <option key={k} value={k}>
-                          {CAISSON_CATEGORY_LABELS[k]}
+                          {getCaissonCategoryLabel(k, lang)}
                         </option>
                       ))}
                     </select>
@@ -549,7 +897,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
                     <button
                       type="button"
                       onClick={() => removeCaisson(c.id)}
-                      title="Supprimer ce caisson"
+                      title={t('Supprimer ce caisson', 'حذف هذا الصندوق')}
                       className="p-1.5 text-[#78746B] hover:text-[#DC2626] rounded-md hover:bg-[#FEF2F2] transition-colors"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -560,7 +908,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 items-end">
                   <div className="col-span-2 sm:col-span-2">
                     <label className="block text-[11px] text-[#6E6A61] mb-1">
-                      Matériau structure
+                      {t('Matériau structure', 'مادة الهيكل')}
                     </label>
                     <select
                       value={c.materialId}
@@ -576,42 +924,51 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">L (cm)</label>
-                    <input
-                      type="number"
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('L (cm)', 'الطول (سم)')}
+                    </label>
+                    <NumericInput
                       min={10}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={c.widthCm}
-                      onChange={(e) => updateCaisson(c.id, { widthCm: Number(e.target.value) || 0 })}
+                      onChange={(val) => updateCaisson(c.id, { widthCm: val })}
                       className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">H (cm)</label>
-                    <input
-                      type="number"
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('H (cm)', 'الارتفاع (سم)')}
+                    </label>
+                    <NumericInput
                       min={10}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={c.heightCm}
-                      onChange={(e) =>
-                        updateCaisson(c.id, { heightCm: Number(e.target.value) || 0 })
-                      }
+                      onChange={(val) => updateCaisson(c.id, { heightCm: val })}
                       className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">P (cm)</label>
-                    <input
-                      type="number"
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('P (cm)', 'العمق (سم)')}
+                    </label>
+                    <NumericInput
                       min={10}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={c.depthCm}
-                      onChange={(e) => updateCaisson(c.id, { depthCm: Number(e.target.value) || 0 })}
+                      onChange={(val) => updateCaisson(c.id, { depthCm: val })}
                       className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">Mode calcul</label>
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('Mode calcul', 'طريقة الحساب')}
+                    </label>
                     <select
                       value={c.pricingMode}
                       onChange={(e) =>
@@ -619,45 +976,43 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
                       }
                       className="w-full px-2 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md"
                     >
-                      <option value="unite">Unité</option>
-                      <option value="m2">Surface m²</option>
-                      <option value="ml">Mètre lin.</option>
+                      <option value="unite">{t('Unité', 'بالوحدة')}</option>
+                      <option value="m2">{t('Surface m²', 'بالمتر المربع m²')}</option>
+                      <option value="ml">{t('Mètre lin.', 'بالمتر الطولي ml')}</option>
                     </select>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">Qté</label>
-                    <input
-                      type="number"
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('Qté', 'الكمية')}
+                    </label>
+                    <NumericInput
                       min={1}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={c.quantity}
-                      onChange={(e) =>
-                        updateCaisson(c.id, { quantity: Math.max(1, Number(e.target.value) || 1) })
-                      }
+                      onChange={(val) => updateCaisson(c.id, { quantity: val })}
                       className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                     />
                   </div>
 
                   <div>
                     <label className="block text-[11px] text-[#6E6A61] mb-1">
-                      Prix atelier (U)
+                      {t('Prix atelier (U)', 'ثمن الورشة (للوحدة)')}
                     </label>
                     <div className="flex items-center gap-1">
-                      <input
-                        type="number"
+                      <NullableNumericInput
                         min={0}
-                        value={c.unitPriceOverride ?? unitAtelier}
-                        onChange={(e) => {
-                          const v = e.target.value === '' ? null : Number(e.target.value);
-                          updateCaisson(c.id, { unitPriceOverride: v });
-                        }}
+                        displayFallback={unitAtelier}
+                        value={c.unitPriceOverride}
+                        onChange={(val) => updateCaisson(c.id, { unitPriceOverride: val })}
                         className="w-full px-2 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                       />
                       {c.unitPriceOverride !== null && (
                         <button
                           type="button"
                           onClick={() => updateCaisson(c.id, { unitPriceOverride: null })}
-                          title="Revenir au tarif auto"
+                          title={t('Revenir au tarif auto', 'العودة إلى السعر التلقائي')}
                           className="p-1 text-[#9A6B32] hover:text-[#7D5524]"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
@@ -668,17 +1023,138 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F1EFE9] text-xs text-[#6E6A61]">
-                  <div className="flex items-center gap-3 font-mono tabular-nums">
-                    <span>Développé : {formatNumber(devM2, 2)} m²/u</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      Coût atelier : {formatMAD(unitAtelier * c.quantity)}
-                    </span>
-                  </div>
+                  {(() => {
+                    const heightMm = Math.round((c.heightCm || 70) * 10);
+                    const widthMm = Math.round((c.widthCm || 80) * 10);
+                    const detectedShape =
+                      c.caissonShape ??
+                      detectCaissonShapeAndWing2(c.label, c.category, widthMm).shape;
+                    const isAngleL = detectedShape === 'angle_l';
+                    const resolvedBack: BackType =
+                      c.backType !== undefined
+                        ? c.backType
+                        : c.withoutBack !== undefined
+                          ? c.withoutBack
+                            ? 'none'
+                            : projectDefaultBackType === 'none'
+                              ? 'hdf_5mm'
+                              : projectDefaultBackType
+                          : c.category === 'niche'
+                            ? 'none'
+                            : projectDefaultBackType;
+                    const resolvedTop =
+                      isAngleL
+                        ? 'plafond'
+                        : getDefaultTopStyleForCaisson(c, detectedShape);
+                    const resolvedShelves = getDefaultShelfCount(c, heightMm);
+
+                    return (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <span className="font-mono tabular-nums">
+                          {t('Développé :', 'المساحة المفصلة:')}{' '}
+                          <span dir="ltr">{formatNumber(devM2, 2)} m²/u</span>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          {t('Coût atelier :', 'تكلفة الورشة:')}{' '}
+                          <span dir="ltr">{formatMAD(unitAtelier * c.quantity)}</span>
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1C1B18]">
+                          <span>{t('Fond :', 'الداريير :')}</span>
+                          <select
+                            value={resolvedBack}
+                            onChange={(e) => {
+                              const nextBack = e.target.value as BackType;
+                              updateCaisson(c.id, {
+                                backType: nextBack,
+                                withoutBack: nextBack === 'none',
+                                backMount: getDefaultBackMountMode(nextBack),
+                              });
+                            }}
+                            className="px-1.5 py-0.5 text-[11px] bg-white border border-[#DCD9D0] rounded focus:outline-none focus:border-[#9A6B32]"
+                          >
+                            <option value="hdf_5mm">HDF 5mm</option>
+                            <option value="panneau_8mm">Panneau 8mm</option>
+                            <option value="panneau_18mm">
+                              Panneau {debitageState.settings.panelThicknessMm}mm
+                            </option>
+                            <option value="none">{t('Sans fond', 'بدون داريير')}</option>
+                          </select>
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1C1B18]">
+                          <span>{t('Mode :', 'النوع :')}</span>
+                          <select
+                            value={resolvedTop}
+                            disabled={isAngleL}
+                            title={
+                              isAngleL
+                                ? t(
+                                    'Coin L : 2 panneaux complets (Haut + Bas sans traverse)',
+                                    'زاوية L: لوحين كاملين أعلى وأسفل بدون عوارض'
+                                  )
+                                : undefined
+                            }
+                            onChange={(e) => {
+                              const nextTop = e.target.value as 'plafond' | 'traverses';
+                              const nextShelves =
+                                nextTop === 'plafond' && resolvedShelves === 0
+                                  ? getDefaultShelfCountByHeight(heightMm, {
+                                      category: c.category,
+                                      label: c.label,
+                                    })
+                                  : nextTop === 'traverses'
+                                    ? 0
+                                    : resolvedShelves;
+                              updateCaisson(c.id, {
+                                topStyle: nextTop,
+                                shelfCount: nextShelves,
+                              });
+                            }}
+                            className="px-1.5 py-0.5 text-[11px] bg-white border border-[#DCD9D0] rounded focus:outline-none focus:border-[#9A6B32] disabled:opacity-70"
+                          >
+                            <option value="plafond">
+                              {isAngleL
+                                ? t('Coin L (Haut + Bas)', 'زاوية L (أعلى + أسفل)')
+                                : t('Normal (Haut + Bas)', 'عادي (أعلى + أسفل)')}
+                            </option>
+                            <option value="traverses">
+                              {t('Traverses (Plaque / Évier)', 'عوارض (بلاك / حوض)')}
+                            </option>
+                          </select>
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[11px] text-[#57534A]">
+                          <span>{t('Étagères :', 'الرفوف :')}</span>
+                          <NumericInput
+                            min={0}
+                            minOnBlur={0}
+                            fallbackOnBlur={0}
+                            value={resolvedShelves}
+                            onChange={(val) => updateCaisson(c.id, { shelfCount: val })}
+                            className="w-11 px-1.5 py-0.5 text-center font-mono tabular-nums bg-white border border-[#DCD9D0] rounded"
+                          />
+                        </label>
+                        <label className="inline-flex items-center gap-1 text-[11px] text-[#57534A]">
+                          <span>{t('Montants int. :', 'قواطع :')}</span>
+                          <NumericInput
+                            min={0}
+                            minOnBlur={0}
+                            fallbackOnBlur={0}
+                            value={c.dividerCount ?? 0}
+                            onChange={(val) => updateCaisson(c.id, { dividerCount: val })}
+                            className="w-11 px-1.5 py-0.5 text-center font-mono tabular-nums bg-white border border-[#DCD9D0] rounded"
+                          />
+                        </label>
+                      </div>
+                    );
+                  })()}
                   <div className="font-mono tabular-nums font-medium text-[#1C1B18]">
-                    Prix client : {formatMAD(unitClient)} × {c.quantity} ={' '}
-                    <span className="text-[#9A6B32] font-semibold">
-                      {formatMAD(unitClient * c.quantity)}
+                    {t('Prix client :', 'سعر الزبون:')}{' '}
+                    <span dir="ltr">
+                      {formatMAD(unitClient)} × {c.quantity} ={' '}
+                      <span className="text-[#9A6B32] font-semibold">
+                        {formatMAD(unitClient * c.quantity)}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -692,8 +1168,29 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
         isOpen={scannerOpen}
         tariffs={tariffs}
         marginPercent={devis.logistics.marginPercent}
+        defaultBackType={projectDefaultBackType}
         onClose={() => setScannerOpen(false)}
         onImport={handleImportScanned}
+      />
+
+      <SketchScannerModal
+        isOpen={sketchScannerOpen}
+        workType={workType}
+        tariffs={tariffs}
+        settings={debitageState.settings}
+        defaultBackType={projectDefaultBackType}
+        onClose={() => setSketchScannerOpen(false)}
+        onApplyImport={handleImportFromSketch}
+      />
+
+      <Configurator2DModal
+        isOpen={configuratorOpen}
+        initialWorkType={workType}
+        initialBackType={projectDefaultBackType}
+        tariffs={tariffs}
+        settings={debitageState.settings}
+        onClose={() => setConfiguratorOpen(false)}
+        onSendToQuoteAndDebitage={handleSendFromConfigurator2D}
       />
     </div>
   );
@@ -709,6 +1206,7 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
   onUpdate,
   onUpdateTariffs,
 }) => {
+  const { t } = useLanguage();
   const { marble } = devis;
   const selectedMarble =
     tariffs.marbles.find((m) => m.id === marble.marbleId) ?? tariffs.marbles[0];
@@ -726,7 +1224,7 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
         ...marble.segments,
         {
           id: `ms_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-          label: 'Morceau supplémentaire',
+          label: t('Morceau supplémentaire', 'قطعة إضافية'),
           lengthCm: 150,
           widthCm: 62,
           quantity: 1,
@@ -756,12 +1254,12 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
         <div>
           <div className="flex items-center gap-2 text-xs text-[#6E6A61]">
             <Grid2x2 className="w-3.5 h-3.5 text-[#9A6B32]" />
-            <span>Plan de travail &amp; Crédence</span>
+            <span>{t('Plan de travail & Crédence', 'سطح العمل والواجهة الخلفية')}</span>
             <span aria-hidden="true">·</span>
-            <span>Calcul automatique m² + chutes</span>
+            <span>{t('Calcul automatique m² + chutes', 'حساب تلقائي بالمتر المربع + الهامش')}</span>
           </div>
           <h2 className="text-xl font-semibold text-[#1C1B18] mt-1">
-            Calculateur Marbre, Quartz &amp; Granit
+            {t('Calculateur Marbre, Quartz & Granit', 'حاسبة الرخام والكوارتز والغرانيت')}
           </h2>
         </div>
 
@@ -773,11 +1271,11 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
               onChange={(e) => setMarble({ enabled: e.target.checked })}
               className="w-4 h-4 accent-[#9A6B32] rounded"
             />
-            Inclure le lot Marbre
+            {t('Inclure le lot Marbre', 'تضمين قسم الرخام')}
           </label>
-          <div className="text-right">
-            <div className="text-xs text-[#6E6A61]">Sous-total Client</div>
-            <div className="text-lg font-mono font-semibold tabular-nums text-[#1C1B18]">
+          <div className="text-end">
+            <div className="text-xs text-[#6E6A61]">{t('Sous-total Client', 'مجموع الزبون')}</div>
+            <div className="text-lg font-mono font-semibold tabular-nums text-[#1C1B18]" dir="ltr">
               {formatMAD(totals.marble.clientPrice)}
             </div>
           </div>
@@ -787,14 +1285,17 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
       {!marble.enabled ? (
         <div className="py-10 text-center border border-dashed border-[#D6D3C9] rounded-lg bg-white">
           <p className="text-sm text-[#57534A]">
-            Le lot Marbre / Plan de travail est désactivé pour ce devis (ex: projet Dressing uniquement).
+            {t(
+              'Le lot Marbre / Plan de travail est désactivé pour ce devis (ex: projet Dressing uniquement).',
+              'قسم الرخام / سطح العمل معطّل حالياً لهذه الفاتورة (مثلاً: مشروع دريسينغ فقط).'
+            )}
           </p>
           <button
             type="button"
             onClick={() => setMarble({ enabled: true })}
             className="mt-3 px-4 py-2 text-xs font-medium text-white bg-[#1C1B18] hover:bg-[#33312C] rounded-md"
           >
-            Activer le calculateur Marbre
+            {t('Activer le calculateur Marbre', 'تفعيل حاسبة الرخام')}
           </button>
         </div>
       ) : (
@@ -803,7 +1304,7 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
           <div className="bg-white p-4 sm:p-5 rounded-xl border border-[#E5E2DA] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#1C1B18]">
-                Sélection visuelle de la pierre / plan de travail
+                {t('Sélection visuelle de la pierre / plan de travail', 'اختيار نوع الحجر / سطح العمل')}
               </span>
               <span className="text-xs text-[#6E6A61] font-mono">
                 {selectedMarble?.label}
@@ -836,7 +1337,7 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
                     onClick={() =>
                       setMarble({ marbleId: m.id, customPricePerM2Override: null })
                     }
-                    className={`p-2.5 rounded-lg border text-left transition-all ${
+                    className={`p-2.5 rounded-lg border text-start transition-all ${
                       isSelected
                         ? 'border-[#9A6B32] ring-1 ring-[#9A6B32] bg-[#FCF9F3]'
                         : 'border-[#E5E2DA] bg-white hover:border-[#C5BFB3]'
@@ -857,7 +1358,7 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
                     <div className="text-xs font-medium text-[#1C1B18] line-clamp-1">
                       {m.label}
                     </div>
-                    <div className="text-[11px] font-mono tabular-nums text-[#6E6A61] mt-0.5">
+                    <div className="text-[11px] font-mono tabular-nums text-[#6E6A61] mt-0.5" dir="ltr">
                       {formatMAD(m.pricePerM2)}/m²
                     </div>
                   </button>
@@ -884,7 +1385,7 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
                 )}
                 <div className="flex-1 min-w-0">
                   <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-                    Référence sélectionnée
+                    {t('Référence sélectionnée', 'النوع المختار')}
                   </label>
                   <select
                     value={marble.marbleId}
@@ -904,31 +1405,28 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-                  Prix/m² appliqué (DH)
+                  {t('Prix/m² appliqué (DH)', 'ثمن المتر المربع المطبق (درهم)')}
                 </label>
-                <input
-                  type="number"
+                <NullableNumericInput
                   min={0}
-                  value={marble.customPricePerM2Override ?? selectedMarble?.pricePerM2 ?? 0}
-                  onChange={(e) =>
-                    setMarble({
-                      customPricePerM2Override:
-                        e.target.value === '' ? null : Number(e.target.value),
-                    })
-                  }
+                  displayFallback={selectedMarble?.pricePerM2 ?? 0}
+                  value={marble.customPricePerM2Override}
+                  onChange={(val) => setMarble({ customPricePerM2Override: val })}
                   className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                 />
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-                  Chutes / Perte (%)
+                  {t('Chutes / Perte (%)', 'نسبة الضياع / القطع (%)')}
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
                   max={40}
+                  minOnBlur={0}
+                  maxOnBlur={40}
+                  fallbackOnBlur={0}
                   value={marble.wastePercent}
-                  onChange={(e) => setMarble({ wastePercent: Number(e.target.value) || 0 })}
+                  onChange={(val) => setMarble({ wastePercent: val })}
                   className="w-full px-2.5 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                 />
               </div>
@@ -940,10 +1438,13 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
             <div className="flex items-center justify-between px-4 py-3 bg-[#F4F2EC] border-b border-[#E5E3DD]">
               <div>
                 <h3 className="text-sm font-semibold text-[#1C1B18]">
-                  Plans, Îlots, Crédences &amp; Retombées
+                  {t('Plans, Îlots, Crédences & Retombées', 'أسطح العمل والجزيرة والواجهة الخلفية')}
                 </h3>
                 <p className="text-xs text-[#6E6A61]">
-                  Saisir les longueurs et profondeurs en centimètres (cm)
+                  {t(
+                    'Saisir les longueurs et profondeurs en centimètres (cm)',
+                    'أدخل الأطوال والأعماق بالسنتيمتر (سم)'
+                  )}
                 </p>
               </div>
               <button
@@ -952,7 +1453,7 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1C1B18] hover:bg-[#33312C] rounded-md"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Ajouter un morceau
+                {t('Ajouter un morceau', 'إضافة قطعة')}
               </button>
             </div>
 
@@ -973,53 +1474,54 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
                       />
                     </div>
                     <div className="col-span-4 sm:col-span-2">
-                      <label className="block text-[10px] text-[#6E6A61] sm:hidden">Long. cm</label>
+                      <label className="block text-[10px] text-[#6E6A61] sm:hidden">
+                        {t('Long. cm', 'الطول سم')}
+                      </label>
                       <div className="flex items-center gap-1">
-                        <input
-                          type="number"
+                        <NumericInput
                           min={1}
+                          minOnBlur={1}
+                          fallbackOnBlur={1}
                           value={seg.lengthCm}
-                          onChange={(e) =>
-                            updateSegment(seg.id, { lengthCm: Number(e.target.value) || 0 })
-                          }
+                          onChange={(val) => updateSegment(seg.id, { lengthCm: val })}
                           className="w-full px-2 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                         />
-                        <span className="text-xs text-[#6E6A61]">cm</span>
+                        <span className="text-xs text-[#6E6A61]">{t('cm', 'سم')}</span>
                       </div>
                     </div>
                     <div className="col-span-4 sm:col-span-2">
-                      <label className="block text-[10px] text-[#6E6A61] sm:hidden">Prof. cm</label>
+                      <label className="block text-[10px] text-[#6E6A61] sm:hidden">
+                        {t('Prof. cm', 'العمق سم')}
+                      </label>
                       <div className="flex items-center gap-1">
-                        <input
-                          type="number"
+                        <NumericInput
                           min={1}
+                          minOnBlur={1}
+                          fallbackOnBlur={1}
                           value={seg.widthCm}
-                          onChange={(e) =>
-                            updateSegment(seg.id, { widthCm: Number(e.target.value) || 0 })
-                          }
+                          onChange={(val) => updateSegment(seg.id, { widthCm: val })}
                           className="w-full px-2 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                         />
-                        <span className="text-xs text-[#6E6A61]">cm</span>
+                        <span className="text-xs text-[#6E6A61]">{t('cm', 'سم')}</span>
                       </div>
                     </div>
                     <div className="col-span-2 sm:col-span-1">
-                      <label className="block text-[10px] text-[#6E6A61] sm:hidden">Qté</label>
-                      <input
-                        type="number"
+                      <label className="block text-[10px] text-[#6E6A61] sm:hidden">
+                        {t('Qté', 'الكمية')}
+                      </label>
+                      <NumericInput
                         min={1}
+                        minOnBlur={1}
+                        fallbackOnBlur={1}
                         value={seg.quantity}
-                        onChange={(e) =>
-                          updateSegment(seg.id, {
-                            quantity: Math.max(1, Number(e.target.value) || 1),
-                          })
-                        }
+                        onChange={(val) => updateSegment(seg.id, { quantity: val })}
                         className="w-full px-2 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                       />
                     </div>
-                    <div className="col-span-8 sm:col-span-2 text-right font-mono text-xs font-medium tabular-nums text-[#1C1B18]">
+                    <div className="col-span-8 sm:col-span-2 text-end font-mono text-xs font-medium tabular-nums text-[#1C1B18]" dir="ltr">
                       {formatNumber(segM2, 2)} m²
                     </div>
-                    <div className="col-span-4 sm:col-span-1 text-right">
+                    <div className="col-span-4 sm:col-span-1 text-end">
                       <button
                         type="button"
                         onClick={() => removeSegment(seg.id)}
@@ -1035,11 +1537,17 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
 
             <div className="px-4 py-3 bg-[#FAF9F6] border-t border-[#E5E3DD] flex flex-wrap items-center justify-between gap-4 text-xs">
               <div className="flex items-center gap-4 font-mono tabular-nums text-[#57534A]">
-                <span>Surface nette : {formatNumber(totals.marble.netSurfaceM2, 2)} m²</span>
+                <span>
+                  {t('Surface nette :', 'المساحة الصافية:')}{' '}
+                  <span dir="ltr">{formatNumber(totals.marble.netSurfaceM2, 2)} m²</span>
+                </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-semibold text-[#1C1B18]">
-                  Surface facturée (+{marble.wastePercent}% chutes) :{' '}
-                  {formatNumber(totals.marble.billedSurfaceM2, 2)} m²
+                  {t(
+                    `Surface facturée (+${marble.wastePercent}% chutes) :`,
+                    `المساحة المفوترة (+${marble.wastePercent}% ضياع):`
+                  )}{' '}
+                  <span dir="ltr">{formatNumber(totals.marble.billedSurfaceM2, 2)} m²</span>
                 </span>
               </div>
             </div>
@@ -1049,67 +1557,75 @@ export const MarbleSection: React.FC<SectionCommonProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 bg-white p-4 rounded-lg border border-[#E5E3DD]">
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1">
-                Chant apparent / Poli (ml)
+                {t('Chant apparent / Poli (ml)', 'الحافة الظاهرة / المصقولة (م.ط)')}
               </label>
-              <input
-                type="number"
+              <NumericInput
                 step="0.1"
                 min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
                 value={marble.chantMl}
-                onChange={(e) => setMarble({ chantMl: Number(e.target.value) || 0 })}
+                onChange={(val) => setMarble({ chantMl: val })}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
               />
               <p className="text-[11px] text-[#6E6A61] mt-1 font-mono">
-                Tarif : {formatMAD(selectedMarble?.priceChantMl ?? 0)}/ml
+                {t('Tarif :', 'التعريفة:')}{' '}
+                <span dir="ltr">{formatMAD(selectedMarble?.priceChantMl ?? 0)}/ml</span>
               </p>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1">
-                Plinthe marbre murale (ml)
+                {t('Plinthe marbre murale (ml)', 'بلينت الرخام الجدارية (م.ط)')}
               </label>
-              <input
-                type="number"
+              <NumericInput
                 step="0.1"
                 min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
                 value={marble.plintheMl}
-                onChange={(e) => setMarble({ plintheMl: Number(e.target.value) || 0 })}
+                onChange={(val) => setMarble({ plintheMl: val })}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
               />
               <p className="text-[11px] text-[#6E6A61] mt-1 font-mono">
-                Tarif : {formatMAD(selectedMarble?.pricePlintheMl ?? 0)}/ml
+                {t('Tarif :', 'التعريفة:')}{' '}
+                <span dir="ltr">{formatMAD(selectedMarble?.pricePlintheMl ?? 0)}/ml</span>
               </p>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1">
-                Découpe évier (Qté)
+                {t('Découpe évier (Qté)', 'فتحة الحوض (العدد)')}
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
                 value={marble.decoupeEvierQty}
-                onChange={(e) => setMarble({ decoupeEvierQty: Number(e.target.value) || 0 })}
+                onChange={(val) => setMarble({ decoupeEvierQty: val })}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
               />
               <p className="text-[11px] text-[#6E6A61] mt-1 font-mono">
-                Tarif : {formatMAD(selectedMarble?.priceDecoupeEvier ?? 0)}/u
+                {t('Tarif :', 'التعريفة:')}{' '}
+                <span dir="ltr">{formatMAD(selectedMarble?.priceDecoupeEvier ?? 0)}/u</span>
               </p>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1">
-                Découpe plaque cuisson (Qté)
+                {t('Découpe plaque cuisson (Qté)', 'فتحة موقد الطبخ (العدد)')}
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
                 value={marble.decoupePlaqueQty}
-                onChange={(e) => setMarble({ decoupePlaqueQty: Number(e.target.value) || 0 })}
+                onChange={(val) => setMarble({ decoupePlaqueQty: val })}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
               />
               <p className="text-[11px] text-[#6E6A61] mt-1 font-mono">
-                Tarif : {formatMAD(selectedMarble?.priceDecoupePlaque ?? 0)}/u
+                {t('Tarif :', 'التعريفة:')}{' '}
+                <span dir="ltr">{formatMAD(selectedMarble?.priceDecoupePlaque ?? 0)}/u</span>
               </p>
             </div>
           </div>
@@ -1128,6 +1644,7 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
   totals,
   onUpdate,
 }) => {
+  const { lang, t } = useLanguage();
   const doorPresets = tariffs.doorPresets ?? [];
   const [doorSearch, setDoorSearch] = useState<string>('');
   const [selectedDoorPresetId, setSelectedDoorPresetId] = useState<string>(
@@ -1187,7 +1704,7 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
       tariffs.materials[0];
     const newDoor: DoorLine = {
       id: `d_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-      label: 'Nouvelle série de façades',
+      label: t('Nouvelle série de façades', 'سلسلة واجهات جديدة'),
       materialId: facadeMat?.id ?? 'mat_mdf_laque_mat',
       widthCm: 45,
       heightCm: 72,
@@ -1239,27 +1756,36 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
       hingeExtras: { ...prev.hingeExtras, ...patch },
     }));
 
+  const hingeTypes: HingeType[] = ['samble', 'demi_coude', 'coude'];
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E5E3DD] pb-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-[#6E6A61]">
             <DoorOpen className="w-3.5 h-3.5 text-[#9A6B32]" />
-            <span>Façades &amp; Ferrage</span>
+            <span>{t('Façades & Ferrage', 'الواجهات والمفصلات')}</span>
             <span aria-hidden="true">·</span>
             <span>
-              {totals.doors.totalDoorsCount} portes ({formatNumber(totals.doors.totalSurfaceM2, 2)}{' '}
-              m²)
+              {t(
+                `${totals.doors.totalDoorsCount} portes (${formatNumber(totals.doors.totalSurfaceM2, 2)} m²)`,
+                `${totals.doors.totalDoorsCount} باب (${formatNumber(totals.doors.totalSurfaceM2, 2)} م²)`
+              )}
             </span>
           </div>
           <h2 className="text-xl font-semibold text-[#1C1B18] mt-1">
-            Portes, Façades &amp; Charnières (Samble / Demi-Coudée / Coudée)
+            {t(
+              'Portes, Façades & Charnières (Samble / Demi-Coudée / Coudée)',
+              'الأبواب والواجهات والمفصلات (عادية / نصف معقوفة / معقوفة)'
+            )}
           </h2>
         </div>
 
-        <div className="text-right">
-          <div className="text-xs text-[#6E6A61]">Sous-total Client (Portes + Ferrage)</div>
-          <div className="text-lg font-mono font-semibold tabular-nums text-[#1C1B18]">
+        <div className="text-end">
+          <div className="text-xs text-[#6E6A61]">
+            {t('Sous-total Client (Portes + Ferrage)', 'المجموع الجزئي للزبون (الأبواب + المفصلات)')}
+          </div>
+          <div className="text-lg font-mono font-semibold tabular-nums text-[#1C1B18]" dir="ltr">
             {formatMAD(totals.doors.clientPrice + totals.hinges.clientPrice)}
           </div>
         </div>
@@ -1269,7 +1795,10 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
       <div className="bg-[#F4F2EC] p-3 rounded-lg border border-[#E5E3DD] space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs font-semibold text-[#1C1B18]">
-            Catalogue SGL — Portes Poignée Intégrée EP 19 CMC ({doorPresets.length} références)
+            {t(
+              `Catalogue SGL — Portes Poignée Intégrée EP 19 CMC (${doorPresets.length} références)`,
+              `كتالوج SGL — أبواب بمقبض مدمج EP 19 CMC (${doorPresets.length} مرجع)`
+            )}
           </div>
           {devis.doors.length > 0 && (
             <button
@@ -1278,19 +1807,22 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1C1B18] bg-white border border-[#DCD9D0] hover:bg-[#FAF9F6] rounded-md"
             >
               <Wand2 className="w-3.5 h-3.5 text-[#9A6B32]" />
-              Ajuster charnières selon hauteur
+              {t('Ajuster charnières selon hauteur', 'ضبط عدد المفصلات حسب الارتفاع')}
             </button>
           )}
         </div>
 
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-[#78746B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-[#78746B] absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={doorSearch}
             onChange={(e) => setDoorSearch(e.target.value)}
-            placeholder="Filtrer SGL : P_PI_70_40, 60*220, 17.5, 90*30..."
-            className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+            placeholder={t(
+              'Filtrer SGL : P_PI_70_40, 60*220, 17.5, 90*30...',
+              'تصفية SGL : P_PI_70_40, 60*220, 17.5, 90*30...'
+            )}
+            className="w-full ps-8 pe-3 py-2 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
           />
         </div>
 
@@ -1301,11 +1833,11 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
             className="w-full sm:flex-1 min-w-0 px-3 py-2.5 text-sm bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
           >
             {filteredDoorPresets.length === 0 ? (
-              <option value="">Aucune façade SGL trouvée</option>
+              <option value="">{t('Aucune façade SGL trouvée', 'لم يتم العثور على واجهة SGL')}</option>
             ) : (
               filteredDoorPresets.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.code} · {p.label} — {formatMAD(p.priceUnit)}/u
+                  {p.code} · {p.label} — {formatMAD(p.priceUnit)}/{t('u', 'و')}
                 </option>
               ))
             )}
@@ -1317,7 +1849,7 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-medium text-white bg-[#1C1B18] hover:bg-[#33312C] disabled:opacity-40 rounded-md transition-colors whitespace-nowrap shrink-0 flex-1 sm:flex-initial"
           >
             <Plus className="w-3.5 h-3.5" />
-            Ajouter cette façade SGL
+            {t('Ajouter cette façade SGL', 'إضافة واجهة SGL')}
           </button>
           <button
             type="button"
@@ -1325,7 +1857,7 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#1C1B18] bg-white border border-[#DCD9D0] hover:bg-[#FAF9F6] rounded-md whitespace-nowrap shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
-            Série sur mesure (m²)
+            {t('Série sur mesure (m²)', 'سلسلة حسب القياس (م²)')}
           </button>
         </div>
       </div>
@@ -1333,14 +1865,16 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
       {/* Doors list */}
       {devis.doors.length === 0 ? (
         <div className="text-center py-10 border border-dashed border-[#D6D3C9] rounded-lg bg-white">
-          <p className="text-sm text-[#57534A]">Aucune façade / porte ajoutée.</p>
+          <p className="text-sm text-[#57534A]">
+            {t('Aucune façade / porte ajoutée.', 'لم تتم إضافة أي واجهة أو باب.')}
+          </p>
           <button
             type="button"
             onClick={addDoor}
             className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#9A6B32] rounded-md"
           >
             <Plus className="w-3.5 h-3.5" />
-            Ajouter des façades
+            {t('Ajouter des façades', 'إضافة واجهات')}
           </button>
         </div>
       ) : (
@@ -1367,7 +1901,10 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
                     />
                     <div className="flex items-center gap-2 flex-1 min-w-0">
                       {d.code && (
-                        <span className="px-2 py-0.5 text-[11px] font-mono font-semibold bg-[#F4F2EC] border border-[#DCD9D0] rounded text-[#9A6B32] shrink-0">
+                        <span
+                          dir="ltr"
+                          className="px-2 py-0.5 text-[11px] font-mono font-semibold bg-[#F4F2EC] border border-[#DCD9D0] rounded text-[#9A6B32] shrink-0"
+                        >
                           {d.code}
                         </span>
                       )}
@@ -1382,6 +1919,7 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
                   <button
                     type="button"
                     onClick={() => removeDoor(d.id)}
+                    aria-label={t('Supprimer', 'حذف')}
                     className="p-1.5 text-[#78746B] hover:text-[#DC2626] rounded-md"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -1391,7 +1929,7 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 items-end">
                   <div className="col-span-2">
                     <label className="block text-[11px] text-[#6E6A61] mb-1">
-                      Finition façade
+                      {t('Finition façade', 'مادة الواجهة')}
                     </label>
                     <select
                       value={d.materialId}
@@ -1400,51 +1938,60 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
                     >
                       {tariffs.materials.map((m) => (
                         <option key={m.id} value={m.id}>
-                          {m.label} ({m.pricePerM2} DH/m²)
+                          {m.label} ({m.pricePerM2} {t('DH/m²', 'درهم/م²')})
                         </option>
                       ))}
                     </select>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">Larg. (cm)</label>
-                    <input
-                      type="number"
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('Larg. (cm)', 'العرض (سم)')}
+                    </label>
+                    <NumericInput
                       min={5}
                       step="0.5"
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={d.widthCm}
-                      onChange={(e) => updateDoor(d.id, { widthCm: Number(e.target.value) || 0 })}
+                      onChange={(val) => updateDoor(d.id, { widthCm: val })}
                       className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">Haut. (cm)</label>
-                    <input
-                      type="number"
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('Haut. (cm)', 'الارتفاع (سم)')}
+                    </label>
+                    <NumericInput
                       min={5}
                       step="0.5"
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={d.heightCm}
-                      onChange={(e) => updateDoor(d.id, { heightCm: Number(e.target.value) || 0 })}
+                      onChange={(val) => updateDoor(d.id, { heightCm: val })}
                       className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">Qté portes</label>
-                    <input
-                      type="number"
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('Qté portes', 'عدد الأبواب')}
+                    </label>
+                    <NumericInput
                       min={1}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={d.quantity}
-                      onChange={(e) =>
-                        updateDoor(d.id, { quantity: Math.max(1, Number(e.target.value) || 1) })
-                      }
+                      onChange={(val) => updateDoor(d.id, { quantity: val })}
                       className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-[#6E6A61] mb-1">Mode calcul</label>
+                    <label className="block text-[11px] text-[#6E6A61] mb-1">
+                      {t('Mode calcul', 'طريقة الحساب')}
+                    </label>
                     <select
                       value={d.pricingMode ?? 'm2'}
                       onChange={(e) =>
@@ -1454,14 +2001,14 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
                       }
                       className="w-full px-2 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md"
                     >
-                      <option value="unite">Unité SGL</option>
-                      <option value="m2">Surface m²</option>
+                      <option value="unite">{t('Unité SGL', 'بالوحدة SGL')}</option>
+                      <option value="m2">{t('Surface m²', 'بالمساحة م²')}</option>
                     </select>
                   </div>
 
                   <div>
                     <label className="block text-[11px] text-[#6E6A61] mb-1">
-                      Type charnière
+                      {t('Type charnière', 'نوع المفصلة')}
                     </label>
                     <select
                       value={d.hingeType}
@@ -1470,9 +2017,9 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
                       }
                       className="w-full px-2 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md"
                     >
-                      {(Object.keys(HINGE_TYPE_LABELS) as HingeType[]).map((ht) => (
+                      {hingeTypes.map((ht) => (
                         <option key={ht} value={ht}>
-                          {HINGE_TYPE_LABELS[ht]}
+                          {getHingeTypeLabel(ht, lang)}
                         </option>
                       ))}
                     </select>
@@ -1480,16 +2027,16 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
 
                   <div>
                     <label className="block text-[11px] text-[#6E6A61] mb-1">
-                      Charn. / porte
+                      {t('Charn. / porte', 'مفصلات / باب')}
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={0}
                       max={8}
+                      minOnBlur={0}
+                      maxOnBlur={8}
+                      fallbackOnBlur={0}
                       value={d.hingesPerDoor}
-                      onChange={(e) =>
-                        updateDoor(d.id, { hingesPerDoor: Math.max(0, Number(e.target.value) || 0) })
-                      }
+                      onChange={(val) => updateDoor(d.id, { hingesPerDoor: val })}
                       className="w-full px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
                     />
                   </div>
@@ -1498,27 +2045,28 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#F1EFE9] text-xs text-[#6E6A61]">
                   <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
                     <span>
-                      Surface : {formatNumber(area * d.quantity, 2)} m² · Total charnières :{' '}
-                      {d.quantity * d.hingesPerDoor} ({HINGE_TYPE_LABELS[d.hingeType]})
+                      {t('Surface :', 'المساحة :')}{' '}
+                      <span dir="ltr">{formatNumber(area * d.quantity, 2)} m²</span> ·{' '}
+                      {t('Total charnières :', 'مجموع المفصلات :')}{' '}
+                      {d.quantity * d.hingesPerDoor} ({getHingeTypeLabel(d.hingeType, lang)})
                     </span>
                     {isUnitMode && (
                       <div className="inline-flex items-center gap-1.5">
-                        <span className="text-[#57534A] font-sans">Prix unit. (DH) :</span>
-                        <input
-                          type="number"
+                        <span className="text-[#57534A] font-sans">
+                          {t('Prix unit. (DH) :', 'ثمن الوحدة (درهم) :')}
+                        </span>
+                        <NullableNumericInput
                           min={0}
-                          value={d.unitPriceOverride ?? unitAtelier}
-                          onChange={(e) => {
-                            const v = e.target.value === '' ? null : Number(e.target.value);
-                            updateDoor(d.id, { unitPriceOverride: v });
-                          }}
+                          displayFallback={unitAtelier}
+                          value={d.unitPriceOverride}
+                          onChange={(val) => updateDoor(d.id, { unitPriceOverride: val })}
                           className="w-20 px-2 py-1 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md text-[#1C1B18]"
                         />
                         {d.unitPriceOverride !== null && d.unitPriceOverride !== undefined && (
                           <button
                             type="button"
                             onClick={() => updateDoor(d.id, { unitPriceOverride: null })}
-                            title="Revenir au tarif SGL"
+                            title={t('Revenir au tarif SGL', 'العودة لتعرفة SGL')}
                             className="p-1 text-[#9A6B32] hover:text-[#7D5524]"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
@@ -1528,9 +2076,12 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
                     )}
                   </div>
                   <div className="font-mono tabular-nums font-medium text-[#1C1B18]">
-                    Client : {formatMAD(unitClient)} × {d.quantity} ={' '}
-                    <span className="text-[#9A6B32] font-semibold">
-                      {formatMAD(unitClient * d.quantity)}
+                    {t('Client :', 'الزبون :')}{' '}
+                    <span dir="ltr">
+                      {formatMAD(unitClient)} × {d.quantity} ={' '}
+                      <span className="text-[#9A6B32] font-semibold">
+                        {formatMAD(unitClient * d.quantity)}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -1545,13 +2096,19 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
         <div className="flex items-center justify-between border-b border-[#EFECE5] pb-3">
           <div>
             <h3 className="text-sm font-semibold text-[#1C1B18]">
-              Récapitulatif Charnières &amp; Ferrage (Samble · Demi-Coudée · Coudée)
+              {t(
+                'Récapitulatif Charnières & Ferrage (Samble · Demi-Coudée · Coudée)',
+                'ملخص المفصلات واللوازم (عادية · نصف معقوفة · معقوفة)'
+              )}
             </h3>
             <p className="text-xs text-[#6E6A61]">
-              Calculé automatiquement depuis vos portes, avec ajustements manuels (réserves, vérins, coulisses)
+              {t(
+                'Calculé automatiquement depuis vos portes, avec ajustements manuels (réserves, vérins, coulisses)',
+                'يحسب تلقائياً انطلاقاً من الأبواب مع إمكانية التعديل اليدوي (إضافات، مساعدات هيدروليك، مجاري)'
+              )}
             </p>
           </div>
-          <div className="text-right font-mono text-sm font-semibold tabular-nums text-[#1C1B18]">
+          <div className="text-end font-mono text-sm font-semibold tabular-nums text-[#1C1B18]" dir="ltr">
             {formatMAD(totals.hinges.clientPrice)}
           </div>
         </div>
@@ -1563,10 +2120,10 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-[#1C1B18]">
-                    Charnière Samble (Droite)
+                    {t('Charnière Samble (Droite)', 'مفصلة عادية (Samble)')}
                   </div>
                   <div className="text-[11px] text-[#6E6A61] mt-0.5">
-                    Recouvrement total · Porte en applique
+                    {t('Recouvrement total · Porte en applique', 'تغطية كاملة · باب خارجي')}
                   </div>
                 </div>
                 {/* Technical SVG: Full Overlay */}
@@ -1586,15 +2143,19 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
             </div>
             <div className="mt-3 pt-2.5 border-t border-[#E5E3DD] flex items-center justify-between gap-2">
               <span className="text-xs font-mono tabular-nums text-[#57534A]">
-                Total : <strong className="text-[#1C1B18]">{totals.hinges.sambleQty} pcs</strong>
+                {t('Total :', 'المجموع :')}{' '}
+                <strong className="text-[#1C1B18]" dir="ltr">
+                  {totals.hinges.sambleQty} {t('pcs', 'قطعة')}
+                </strong>
               </span>
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-[#6E6A61]">+ Extra</span>
-                <input
-                  type="number"
+                <span className="text-[11px] text-[#6E6A61]">{t('+ Extra', '+ إضافي')}</span>
+                <NumericInput
                   min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
                   value={devis.hingeExtras.sambleExtraQty}
-                  onChange={(e) => setExtras({ sambleExtraQty: Number(e.target.value) || 0 })}
+                  onChange={(val) => setExtras({ sambleExtraQty: val })}
                   className="w-16 px-2 py-1 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded"
                 />
               </div>
@@ -1607,10 +2168,10 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-[#1C1B18]">
-                    Charnière Demi-Coudée
+                    {t('Charnière Demi-Coudée', 'مفصلة نصف معقوفة')}
                   </div>
                   <div className="text-[11px] text-[#6E6A61] mt-0.5">
-                    Semi-applique · Montant central mitoyen
+                    {t('Semi-applique · Montant central mitoyen', 'نصف تغطية · عمود وسطي مشترك')}
                   </div>
                 </div>
                 {/* Technical SVG: Half Overlay */}
@@ -1631,16 +2192,19 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
             </div>
             <div className="mt-3 pt-2.5 border-t border-[#E5E3DD] flex items-center justify-between gap-2">
               <span className="text-xs font-mono tabular-nums text-[#57534A]">
-                Total :{' '}
-                <strong className="text-[#1C1B18]">{totals.hinges.demiCoudeQty} pcs</strong>
+                {t('Total :', 'المجموع :')}{' '}
+                <strong className="text-[#1C1B18]" dir="ltr">
+                  {totals.hinges.demiCoudeQty} {t('pcs', 'قطعة')}
+                </strong>
               </span>
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-[#6E6A61]">+ Extra</span>
-                <input
-                  type="number"
+                <span className="text-[11px] text-[#6E6A61]">{t('+ Extra', '+ إضافي')}</span>
+                <NumericInput
                   min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
                   value={devis.hingeExtras.demiCoudeExtraQty}
-                  onChange={(e) => setExtras({ demiCoudeExtraQty: Number(e.target.value) || 0 })}
+                  onChange={(val) => setExtras({ demiCoudeExtraQty: val })}
                   className="w-16 px-2 py-1 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded"
                 />
               </div>
@@ -1653,10 +2217,10 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-[#1C1B18]">
-                    Charnière Coudée
+                    {t('Charnière Coudée', 'مفصلة معقوفة')}
                   </div>
                   <div className="text-[11px] text-[#6E6A61] mt-0.5">
-                    Encastrée · Porte rentrée dans le caisson
+                    {t('Encastrée · Porte rentrée dans le caisson', 'مدمجة · باب داخل الصندوق')}
                   </div>
                 </div>
                 {/* Technical SVG: Inset */}
@@ -1676,15 +2240,19 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
             </div>
             <div className="mt-3 pt-2.5 border-t border-[#E5E3DD] flex items-center justify-between gap-2">
               <span className="text-xs font-mono tabular-nums text-[#57534A]">
-                Total : <strong className="text-[#1C1B18]">{totals.hinges.coudeQty} pcs</strong>
+                {t('Total :', 'المجموع :')}{' '}
+                <strong className="text-[#1C1B18]" dir="ltr">
+                  {totals.hinges.coudeQty} {t('pcs', 'قطعة')}
+                </strong>
               </span>
               <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-[#6E6A61]">+ Extra</span>
-                <input
-                  type="number"
+                <span className="text-[11px] text-[#6E6A61]">{t('+ Extra', '+ إضافي')}</span>
+                <NumericInput
                   min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
                   value={devis.hingeExtras.coudeExtraQty}
-                  onChange={(e) => setExtras({ coudeExtraQty: Number(e.target.value) || 0 })}
+                  onChange={(val) => setExtras({ coudeExtraQty: val })}
                   className="w-16 px-2 py-1 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded"
                 />
               </div>
@@ -1697,18 +2265,21 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
           <div className="flex items-center justify-between p-3 bg-[#FAF9F6] rounded-md border border-[#E5E3DD]">
             <div>
               <div className="text-xs font-medium text-[#1C1B18]">
-                Compas / Vérins abattants hydrauliques
+                {t('Compas / Vérins abattants hydrauliques', 'مساعدات هيدروليك للأبواب القلابة')}
               </div>
               <div className="text-[11px] text-[#6E6A61] font-mono">
-                {formatMAD(tariffs.hinges.find((h) => h.type === 'verin')?.priceUnit ?? 145)} / u
-                atelier
+                <span dir="ltr">
+                  {formatMAD(tariffs.hinges.find((h) => h.type === 'verin')?.priceUnit ?? 145)}
+                </span>{' '}
+                {t('/ u atelier', '/ وحدة ورشة')}
               </div>
             </div>
-            <input
-              type="number"
+            <NumericInput
               min={0}
+              minOnBlur={0}
+              fallbackOnBlur={0}
               value={devis.hingeExtras.verinQty}
-              onChange={(e) => setExtras({ verinQty: Math.max(0, Number(e.target.value) || 0) })}
+              onChange={(val) => setExtras({ verinQty: val })}
               className="w-20 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
             />
           </div>
@@ -1716,20 +2287,21 @@ export const DoorsHingesSection: React.FC<SectionCommonProps> = ({
           <div className="flex items-center justify-between p-3 bg-[#FAF9F6] rounded-md border border-[#E5E3DD]">
             <div>
               <div className="text-xs font-medium text-[#1C1B18]">
-                Paires de coulisses télescopiques Soft-Close
+                {t('Paires de coulisses télescopiques Soft-Close', 'أزواج مجاري تلسكوبية Soft-Close')}
               </div>
               <div className="text-[11px] text-[#6E6A61] font-mono">
-                {formatMAD(tariffs.hinges.find((h) => h.type === 'coulisse')?.priceUnit ?? 185)} /
-                paire atelier
+                <span dir="ltr">
+                  {formatMAD(tariffs.hinges.find((h) => h.type === 'coulisse')?.priceUnit ?? 185)}
+                </span>{' '}
+                {t('/ paire atelier', '/ زوج ورشة')}
               </div>
             </div>
-            <input
-              type="number"
+            <NumericInput
               min={0}
+              minOnBlur={0}
+              fallbackOnBlur={0}
               value={devis.hingeExtras.coulisseQty}
-              onChange={(e) =>
-                setExtras({ coulisseQty: Math.max(0, Number(e.target.value) || 0) })
-              }
+              onChange={(val) => setExtras({ coulisseQty: val })}
               className="w-20 px-2.5 py-1.5 text-xs font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
             />
           </div>
@@ -1748,6 +2320,7 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
   totals,
   onUpdate,
 }) => {
+  const { lang, t } = useLanguage();
   const [catFilter, setCatFilter] = useState<string>('Tous');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const marginFactor = 1 + Math.max(0, devis.logistics.marginPercent) / 100;
@@ -1815,7 +2388,7 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
       id: `bl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       accessoryId: 'custom',
       code: 'BL-SPEC',
-      label: 'Accessoire BLAUER spécifique',
+      label: t('Accessoire BLAUER spécifique', 'إكسسوار BLAUER خاص'),
       unit: 'Unité',
       quantity: 1,
       unitPriceOverride: 450,
@@ -1843,24 +2416,30 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
     }));
   };
 
+  const formatUnitLabel = (unit: string) => {
+    if (unit === 'Unité') return t('Unité', 'وحدة');
+    if (unit === 'Paire') return t('Paire', 'زوج');
+    return unit;
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#E5E3DD] pb-4">
         <div>
           <div className="flex items-center gap-2 text-xs text-[#6E6A61]">
             <Package className="w-3.5 h-3.5 text-[#9A6B32]" />
-            <span>Équipements Intérieurs &amp; Quincaillerie</span>
+            <span>{t('Équipements Intérieurs & Quincaillerie', 'التجهيزات الداخلية والإكسسوارات')}</span>
             <span aria-hidden="true">·</span>
-            <span>Gamme BLAUER</span>
+            <span>{t('Gamme BLAUER', 'سلسلة BLAUER')}</span>
           </div>
           <h2 className="text-xl font-semibold text-[#1C1B18] mt-1">
-            Accessoires BLAUER Cuisine &amp; Dressing
+            {t('Accessoires BLAUER Cuisine & Dressing', 'إكسسوارات BLAUER للمطبخ والدريسينغ')}
           </h2>
         </div>
 
-        <div className="text-right">
-          <div className="text-xs text-[#6E6A61]">Sous-total Client</div>
-          <div className="text-lg font-mono font-semibold tabular-nums text-[#1C1B18]">
+        <div className="text-end">
+          <div className="text-xs text-[#6E6A61]">{t('Sous-total Client', 'المجموع الجزئي للزبون')}</div>
+          <div className="text-lg font-mono font-semibold tabular-nums text-[#1C1B18]" dir="ltr">
             {formatMAD(totals.blauer.clientPrice)}
           </div>
         </div>
@@ -1870,7 +2449,10 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
       <div className="bg-white border border-[#E5E3DD] rounded-lg overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3 bg-[#F4F2EC] border-b border-[#E5E3DD]">
           <h3 className="text-sm font-semibold text-[#1C1B18]">
-            Accessoires retenus dans le devis ({devis.blauer.length})
+            {t(
+              `Accessoires retenus dans le devis (${devis.blauer.length})`,
+              `الإكسسوارات المختارة في الكلفة (${devis.blauer.length})`
+            )}
           </h3>
           <button
             type="button"
@@ -1878,13 +2460,16 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1C1B18] bg-white border border-[#DCD9D0] hover:bg-[#FAF9F6] rounded-md"
           >
             <Plus className="w-3.5 h-3.5" />
-            Accessoire hors catalogue
+            {t('Accessoire hors catalogue', 'إكسسوار خارج الكتالوج')}
           </button>
         </div>
 
         {devis.blauer.length === 0 ? (
           <div className="p-8 text-center text-sm text-[#57534A]">
-            Aucun accessoire BLAUER sélectionné. Choisissez ci-dessous dans le catalogue.
+            {t(
+              'Aucun accessoire BLAUER sélectionné. Choisissez ci-dessous dans le catalogue.',
+              'لم يتم اختيار أي إكسسوار BLAUER. اختر من الكتالوج أسفله.'
+            )}
           </div>
         ) : (
           <div className="divide-y divide-[#EFECE5]">
@@ -1909,7 +2494,9 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
                         onChange={(dataUrl) => updateBlauer(b.id, { imageUrl: dataUrl })}
                       />
                       <div className="min-w-0 flex-1">
-                        <span className="text-[11px] font-mono text-[#6E6A61] block">{b.code}</span>
+                        <span className="text-[11px] font-mono text-[#6E6A61] block" dir="ltr">
+                          {b.code}
+                        </span>
                         <input
                           type="text"
                           value={b.label}
@@ -1921,44 +2508,46 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
                   </div>
 
                   <div className="col-span-4 md:col-span-2">
-                    <label className="block text-[10px] text-[#6E6A61]">Qté ({b.unit})</label>
-                    <input
-                      type="number"
+                    <label className="block text-[10px] text-[#6E6A61]">
+                      {t('Qté', 'الكمية')} ({formatUnitLabel(b.unit)})
+                    </label>
+                    <NumericInput
                       min={1}
+                      minOnBlur={1}
+                      fallbackOnBlur={1}
                       value={b.quantity}
-                      onChange={(e) =>
-                        updateBlauer(b.id, { quantity: Math.max(1, Number(e.target.value) || 1) })
-                      }
+                      onChange={(val) => updateBlauer(b.id, { quantity: val })}
                       className="w-full px-2 py-1 text-xs font-mono tabular-nums border border-[#DCD9D0] rounded"
                     />
                   </div>
 
                   <div className="col-span-4 md:col-span-2">
-                    <label className="block text-[10px] text-[#6E6A61]">Prix atelier (U)</label>
-                    <input
-                      type="number"
+                    <label className="block text-[10px] text-[#6E6A61]">
+                      {t('Prix atelier (U)', 'ثمن الورشة (و)')}
+                    </label>
+                    <NullableNumericInput
                       min={0}
-                      value={b.unitPriceOverride ?? unitAtelier}
-                      onChange={(e) =>
-                        updateBlauer(b.id, {
-                          unitPriceOverride: e.target.value === '' ? null : Number(e.target.value),
-                        })
-                      }
+                      displayFallback={unitAtelier}
+                      value={b.unitPriceOverride}
+                      onChange={(val) => updateBlauer(b.id, { unitPriceOverride: val })}
                       className="w-full px-2 py-1 text-xs font-mono tabular-nums border border-[#DCD9D0] rounded"
                     />
                   </div>
 
-                  <div className="col-span-3 md:col-span-2 text-right font-mono text-xs tabular-nums">
-                    <div className="text-[#6E6A61]">{formatMAD(unitClient)} / u</div>
-                    <div className="font-semibold text-[#1C1B18]">
+                  <div className="col-span-3 md:col-span-2 text-end font-mono text-xs tabular-nums">
+                    <div className="text-[#6E6A61]" dir="ltr">
+                      {formatMAD(unitClient)} / {t('u', 'و')}
+                    </div>
+                    <div className="font-semibold text-[#1C1B18]" dir="ltr">
                       {formatMAD(unitClient * b.quantity)}
                     </div>
                   </div>
 
-                  <div className="col-span-1 text-right">
+                  <div className="col-span-1 text-end">
                     <button
                       type="button"
                       onClick={() => removeBlauer(b.id)}
+                      aria-label={t('Supprimer', 'حذف')}
                       className="p-1.5 text-[#78746B] hover:text-[#DC2626] rounded"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -1976,21 +2565,27 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-[#1C1B18]">
-              Catalogue Officiel BLAUER ({catalogFiltered.length} références)
+              {t(
+                `Catalogue Officiel BLAUER (${catalogFiltered.length} références)`,
+                `الكتالوج الرسمي BLAUER (${catalogFiltered.length} مرجع)`
+              )}
             </h3>
             <p className="text-xs text-[#6E6A61]">
-              Cliquez sur une dimension ou sur « + Ajouter » pour intégrer au devis
+              {t(
+                'Cliquez sur une dimension ou sur « + Ajouter » pour intégrer au devis',
+                'اضغط على القياس أو على « + إضافة » لإدراجه في الكلفة'
+              )}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#78746B] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[#78746B] absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="BL-28, poubelle, coin..."
-                className="pl-8 pr-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-lg w-48 sm:w-56 focus:outline-none focus:border-[#9A6B32]"
+                placeholder={t('BL-28, poubelle, coin...', 'BL-28، سلة، ركن...')}
+                className="ps-8 pe-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-lg w-48 sm:w-56 focus:outline-none focus:border-[#9A6B32]"
               />
             </div>
             <div className="flex items-center gap-1 p-1 bg-[#EFECE5] rounded-lg overflow-x-auto">
@@ -2005,7 +2600,7 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
                       : 'text-[#57534A] hover:text-[#1C1B18]'
                   }`}
                 >
-                  {cat}
+                  {getBlauerCategoryLabel(cat, lang)}
                 </button>
               ))}
             </div>
@@ -2036,15 +2631,17 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
                     )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-[11px] font-mono text-[#6E6A61]">
-                        <span className="font-semibold text-[#9A6B32]">{item.code}</span>
+                        <span className="font-semibold text-[#9A6B32]" dir="ltr">
+                          {item.code}
+                        </span>
                         <span aria-hidden="true">·</span>
-                        <span>{item.category}</span>
+                        <span className="font-sans">{getBlauerCategoryLabel(item.category, lang)}</span>
                       </div>
                       <div className="text-sm font-medium text-[#1C1B18] truncate">
                         {item.label}
                       </div>
                       {item.dimension && (
-                        <div className="text-[11px] text-[#6E6A61] font-mono truncate">
+                        <div className="text-[11px] text-[#6E6A61] font-mono truncate" dir="ltr">
                           {item.dimension}
                         </div>
                       )}
@@ -2055,12 +2652,14 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
                     <button
                       type="button"
                       onClick={() => addBlauerFromCatalog(item.id)}
-                      className="text-right shrink-0 px-3 py-1.5 rounded-md border border-[#E5E2DA] hover:border-[#9A6B32] hover:bg-[#FCF9F3] transition-colors"
+                      className="text-end shrink-0 px-3 py-1.5 rounded-md border border-[#E5E2DA] hover:border-[#9A6B32] hover:bg-[#FCF9F3] transition-colors"
                     >
-                      <div className="text-xs font-mono font-semibold tabular-nums text-[#1C1B18]">
+                      <div className="text-xs font-mono font-semibold tabular-nums text-[#1C1B18]" dir="ltr">
                         {formatMAD(item.priceUnit)}
                       </div>
-                      <div className="text-[11px] text-[#9A6B32] font-medium">+ Ajouter</div>
+                      <div className="text-[11px] text-[#9A6B32] font-medium">
+                        {t('+ Ajouter', '+ إضافة')}
+                      </div>
                     </button>
                   )}
                 </div>
@@ -2073,6 +2672,7 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
                         type="button"
                         onClick={() => addBlauerFromCatalog(item.id, v.dimension)}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono bg-[#FAF9F6] hover:bg-[#FCF9F3] border border-[#E5E2DA] hover:border-[#9A6B32] rounded transition-colors"
+                        dir="ltr"
                       >
                         <span className="text-[#57534A]">{v.dimension}</span>
                         <span className="font-semibold text-[#1C1B18]">
@@ -2100,7 +2700,9 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
   totals,
   onUpdate,
 }) => {
+  const { t } = useLanguage();
   const { logistics } = devis;
+  const prof = devis.profitability ?? createDefaultProfitability();
   const setLogistics = (patch: Partial<typeof logistics>) =>
     onUpdate((prev) => ({
       ...prev,
@@ -2108,15 +2710,58 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
       logistics: { ...prev.logistics, ...patch },
     }));
 
+  const setProfitabilityPatch = (patch: Partial<WorkshopProfitability>) =>
+    onUpdate((prev) => ({
+      ...prev,
+      updatedAt: new Date().toISOString(),
+      profitability: {
+        ...(prev.profitability ?? createDefaultProfitability()),
+        ...patch,
+      },
+    }));
+
+  const setAdvancePaid = (val: number) => {
+    const clean = Math.max(0, Math.round(val));
+    onUpdate((prev) => {
+      const base = prev.payments?.tranches ?? createDefaultPayments().tranches;
+      const otherPaid =
+        Math.max(0, Number(base[1]?.paidAmount) || 0) +
+        Math.max(0, Number(base[2]?.paidAmount) || 0);
+      let nextTranches: [PaymentTrancheRecord, PaymentTrancheRecord, PaymentTrancheRecord];
+      if (clean >= otherPaid) {
+        nextTranches = [
+          { ...base[0], paidAmount: clean - otherPaid },
+          base[1],
+          base[2],
+        ];
+      } else {
+        nextTranches = [
+          { ...base[0], paidAmount: clean },
+          { ...base[1], paidAmount: 0 },
+          { ...base[2], paidAmount: 0 },
+        ];
+      }
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        advancePaidMad: clean,
+        payments: { tranches: nextTranches },
+      };
+    });
+  };
+
   return (
     <div className="space-y-6">
       <div className="border-b border-[#E5E3DD] pb-4">
         <div className="flex items-center gap-2 text-xs text-[#6E6A61]">
           <SlidersHorizontal className="w-3.5 h-3.5 text-[#9A6B32]" />
-          <span>Paramètres Financiers &amp; Logistique</span>
+          <span>{t('Paramètres Financiers & Logistique', 'الإعدادات المالية واللوجستيك')}</span>
         </div>
         <h2 className="text-xl font-semibold text-[#1C1B18] mt-1">
-          Pose, Transport, Remise &amp; Marge Atelier
+          {t(
+            'Pose, Transport, Remise & Marge Atelier',
+            'التركيب، النقل، التخفيض وهامش الورشة'
+          )}
         </h2>
       </div>
 
@@ -2124,13 +2769,13 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
         {/* Pose & Transport */}
         <div className="bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">
           <h3 className="text-sm font-semibold text-[#1C1B18]">
-            Main d&apos;œuvre Pose &amp; Transport
+            {t("Main d'œuvre Pose & Transport", 'يد العاملة للتركيب والنقل')}
           </h3>
 
           <div className="space-y-3">
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-                Mode de facturation de la pose
+                {t('Mode de facturation de la pose', 'طريقة احتساب التركيب')}
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -2142,7 +2787,7 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
                       : 'bg-white text-[#57534A] border-[#DCD9D0]'
                   }`}
                 >
-                  Forfait fixe (DH)
+                  {t('Forfait fixe (DH)', 'مبلغ ثابت (درهم)')}
                 </button>
                 <button
                   type="button"
@@ -2153,7 +2798,7 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
                       : 'bg-white text-[#57534A] border-[#DCD9D0]'
                   }`}
                 >
-                  Pourcentage (%)
+                  {t('Pourcentage (%)', 'نسبة مئوية (%)')}
                 </button>
               </div>
             </div>
@@ -2161,27 +2806,32 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1.5">
                 {logistics.installationMode === 'forfait'
-                  ? 'Montant Pose & Installation (DH)'
-                  : 'Pourcentage Pose (% sur fournitures)'}
+                  ? t('Montant Pose & Installation (DH)', 'مبلغ التركيب والتثبيت (درهم)')
+                  : t('Pourcentage Pose (% sur fournitures)', 'نسبة التركيب (% من التجهيزات)')}
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
                 value={logistics.installationValue}
-                onChange={(e) => setLogistics({ installationValue: Number(e.target.value) || 0 })}
+                onChange={(val) => setLogistics({ installationValue: val })}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
               />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-                Transport &amp; Manutention (Casablanca / Ain Chock)
+                {t(
+                  'Transport & Manutention (Casablanca / Ain Chock)',
+                  'النقل والشحن (الدار البيضاء / عين الشق)'
+                )}
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
                 value={logistics.transportFee}
-                onChange={(e) => setLogistics({ transportFee: Number(e.target.value) || 0 })}
+                onChange={(val) => setLogistics({ transportFee: val })}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
               />
             </div>
@@ -2192,22 +2842,26 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
         <div className="bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-[#1C1B18]">
-              Marge Atelier (Usage interne uniquement)
+              {t('Marge Atelier (Usage interne uniquement)', 'هامش ربح الورشة (للاستعمال الداخلي فقط)')}
             </h3>
             <span className="text-xs font-mono text-[#9A6B32] font-medium">
-              Masquée au client
+              {t('Masquée au client', 'مخفي عن الزبون')}
             </span>
           </div>
 
           <p className="text-xs text-[#6E6A61] leading-relaxed">
-            La marge est intégrée de manière transparente dans les prix unitaires présentés sur le
-            Devis Client. Le client ne voit jamais votre coût de revient ni votre taux de marge.
+            {t(
+              'La marge est intégrée de manière transparente dans les prix unitaires présentés sur le Devis Client. Le client ne voit jamais votre coût de revient ni votre taux de marge.',
+              'يتم دمج هامش الربح تلقائياً داخل أثمنة الوحدات الظاهرة في كلفة الزبون، ولا يظهر للزبون أبداً ثمن الكلفة أو نسبة الربح.'
+            )}
           </p>
 
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-medium text-[#57534A]">Coefficient Marge (%)</label>
-              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1B18]">
+              <label className="text-xs font-medium text-[#57534A]">
+                {t('Coefficient Marge (%)', 'نسبة الهامش (%)')}
+              </label>
+              <span className="text-sm font-mono font-semibold tabular-nums text-[#1C1B18]" dir="ltr">
                 +{logistics.marginPercent}%
               </span>
             </div>
@@ -2221,12 +2875,14 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
                 onChange={(e) => setLogistics({ marginPercent: Number(e.target.value) })}
                 className="flex-1 accent-[#9A6B32]"
               />
-              <input
-                type="number"
+              <NumericInput
                 min={0}
                 max={200}
+                minOnBlur={0}
+                maxOnBlur={200}
+                fallbackOnBlur={0}
                 value={logistics.marginPercent}
-                onChange={(e) => setLogistics({ marginPercent: Number(e.target.value) || 0 })}
+                onChange={(val) => setLogistics({ marginPercent: val })}
                 className="w-20 px-2.5 py-1.5 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
               />
             </div>
@@ -2239,33 +2895,127 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
               onChange={(e) => setLogistics({ applyMarginOnInstallation: e.target.checked })}
               className="w-4 h-4 accent-[#9A6B32] rounded"
             />
-            Appliquer également la marge sur la main-d&apos;œuvre Pose
+            {t(
+              "Appliquer également la marge sur la main-d'œuvre Pose",
+              'تطبيق الهامش أيضاً على يد العاملة للتركيب'
+            )}
           </label>
 
           <div className="pt-3 border-t border-[#EFECE5] grid grid-cols-2 gap-3 text-xs">
             <div>
-              <div className="text-[#6E6A61]">Coût de revient atelier</div>
-              <div className="text-base font-mono font-semibold tabular-nums text-[#1C1B18]">
+              <div className="text-[#6E6A61]">{t('Coût de revient atelier', 'تكلفة الورشة')}</div>
+              <div className="text-base font-mono font-semibold tabular-nums text-[#1C1B18]" dir="ltr">
                 {formatMAD(totals.totalAtelierCost)}
               </div>
             </div>
             <div>
-              <div className="text-[#6E6A61]">Bénéfice brut estimé</div>
-              <div className="text-base font-mono font-semibold tabular-nums text-[#16A34A]">
+              <div className="text-[#6E6A61]">{t('Bénéfice net estimé', 'الربح الصافي المقدر')}</div>
+              <div
+                className={`text-base font-mono font-semibold tabular-nums ${
+                  totals.workshopMarginAmount >= 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'
+                }`}
+                dir="ltr"
+              >
                 {formatMAD(totals.workshopMarginAmount)} ({formatNumber(totals.effectiveMarginPercent, 1)}%)
               </div>
             </div>
           </div>
         </div>
 
+        {/* Paiements Client (Visibles sur Devis & Contrat) */}
+        <div className="bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[#1C1B18]">
+              {t('Paiements Client (Devis & Contrat)', 'أداء الزبون (الدوفي والعقد)')}
+            </h3>
+            <span className="text-[11px] font-medium text-[#16A34A]">
+              {t('Visible client', 'ظاهر للزبون')}
+            </span>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[#57534A] mb-1.5">
+              {'التسبيق المدفوع / Avance reçue (DH)'}
+            </label>
+            <NumericInput
+              min={0}
+              minOnBlur={0}
+              fallbackOnBlur={0}
+              value={totals.advancePaidMad}
+              onChange={setAdvancePaid}
+              className="w-full px-3 py-2 text-sm font-mono font-semibold tabular-nums bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+            />
+          </div>
+
+          <div className="pt-2 border-t border-[#EFECE5] flex items-center justify-between text-xs">
+            <span className="font-medium text-[#57534A]">
+              {'الباقي بذمة الزبون / Reste à payer'}
+            </span>
+            <span className="text-base font-mono font-bold tabular-nums text-[#9A6B32]" dir="ltr">
+              {formatMAD(totals.remainingToPayMad)}
+            </span>
+          </div>
+        </div>
+
+        {/* Coûts internes Atelier (Strictement masqués du Devis client) */}
+        <div className="bg-[#FAF9F6] border border-[#DCD9D0] rounded-lg p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[#1C1B18]">
+              {'تكلفة الورشة · Coûts internes Atelier'}
+            </h3>
+            <span className="text-[11px] font-mono text-[#9A6B32] font-medium">
+              {t('Masqués du Devis', 'مخفية عن الزبون')}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-[#57534A] mb-1.5">
+                {"اليد العاملة / Main d'œuvre (DH)"}
+              </label>
+              <NumericInput
+                min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
+                value={prof.laborCostMad}
+                onChange={(val) => setProfitabilityPatch({ laborCostMad: val })}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#57534A] mb-1.5">
+                {'التنقل والدولي / Transport & Livraison (DH)'}
+              </label>
+              <NumericInput
+                min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
+                value={prof.transportMiscCostMad}
+                onChange={(val) => setProfitabilityPatch({ transportMiscCostMad: val })}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+          </div>
+
+          <p className="text-[11px] text-[#6E6A61]">
+            {t(
+              'Ces deux charges internes s’ajoutent au Coût Atelier et se déduisent automatiquement du Bénéfice Net sans modifier le prix client.',
+              'تُضاف هذه التكاليف الداخلية إلى تكلفة الورشة وتُخصم تلقائياً من الربح الصافي دون التأثير على ثمن الزبون.'
+            )}
+          </p>
+        </div>
+
         {/* Remise & TVA */}
         <div className="md:col-span-2 bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">
-          <h3 className="text-sm font-semibold text-[#1C1B18]">Remise commerciale &amp; Fiscalité</h3>
+          <h3 className="text-sm font-semibold text-[#1C1B18]">
+            {t('Remise commerciale & Fiscalité', 'التخفيض التجاري والضريبة')}
+          </h3>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 items-end">
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-                Type de remise
+                {t('Type de remise', 'نوع التخفيض')}
               </label>
               <select
                 value={logistics.discountMode}
@@ -2276,27 +3026,29 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
                 }
                 className="w-full px-3 py-2 text-sm bg-white border border-[#DCD9D0] rounded-md"
               >
-                <option value="pourcentage">Pourcentage (%)</option>
-                <option value="montant">Montant fixe (DH)</option>
+                <option value="pourcentage">{t('Pourcentage (%)', 'نسبة مئوية (%)')}</option>
+                <option value="montant">{t('Montant fixe (DH)', 'مبلغ ثابت (درهم)')}</option>
               </select>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-                Valeur remise ({logistics.discountMode === 'pourcentage' ? '%' : 'DH'})
+                {t('Valeur remise', 'قيمة التخفيض')} (
+                {logistics.discountMode === 'pourcentage' ? '%' : t('DH', 'درهم')})
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={0}
+                minOnBlur={0}
+                fallbackOnBlur={0}
                 value={logistics.discountValue}
-                onChange={(e) => setLogistics({ discountValue: Number(e.target.value) || 0 })}
+                onChange={(val) => setLogistics({ discountValue: val })}
                 className="w-full px-3 py-2 text-sm font-mono tabular-nums bg-white border border-[#DCD9D0] rounded-md"
               />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-[#57534A] mb-1.5">
-                Libellé sur Devis
+                {t('Libellé sur Devis', 'تسمية التخفيض في الكلفة')}
               </label>
               <input
                 type="text"
@@ -2307,14 +3059,16 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#57534A] mb-1.5">TVA</label>
+              <label className="block text-xs font-medium text-[#57534A] mb-1.5">
+                {t('TVA', 'الضريبة على القيمة المضافة (TVA)')}
+              </label>
               <select
                 value={logistics.tvaPercent}
                 onChange={(e) => setLogistics({ tvaPercent: Number(e.target.value) as 0 | 20 })}
                 className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#DCD9D0] rounded-md"
               >
-                <option value={0}>0% (Net Atelier / Sans TVA)</option>
-                <option value={20}>20% (TVA Standard Maroc)</option>
+                <option value={0}>{t('0% (Net Atelier / Sans TVA)', '0% (صافي الورشة / بدون TVA)')}</option>
+                <option value={20}>{t('20% (TVA Standard Maroc)', '20% (TVA القياسية بالمغرب)')}</option>
               </select>
             </div>
           </div>

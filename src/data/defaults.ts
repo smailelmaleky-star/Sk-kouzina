@@ -1,4 +1,11 @@
-import { DevisDocument, TariffCatalog } from '../types/devis';
+import {
+  ContractDetails,
+  DebitageState,
+  DevisDocument,
+  ProjectPayments,
+  TariffCatalog,
+  WorkshopProfitability,
+} from '../types/devis';
 
 export const SAMPLE_PRODUCT_IMAGES = {
   caisson: '/src/assets/images/sample_caisson_cabinet_1797317001620.jpg',
@@ -83,6 +90,46 @@ export const DEFAULT_TARIFFS: TariffCatalog = {
       description: 'Porte poignée intégrée épaisseur 19mm finition CMC (Catalogue SGL)',
       imageUrl: SAMPLE_PRODUCT_IMAGES.facade,
     },
+    {
+      id: 'mat_chene_naturel',
+      label: 'Chêne Naturel 18mm (Effet Bois)',
+      category: 'caisson',
+      pricePerM2: 560,
+      description: 'Panneau décor Chêne Naturel structuré, chant PVC assorti',
+      imageUrl: SAMPLE_PRODUCT_IMAGES.dressing,
+    },
+    {
+      id: 'mat_noyer_fonce',
+      label: 'Noyer Foncé 18mm (Bois Noble)',
+      category: 'caisson',
+      pricePerM2: 620,
+      description: 'Panneau décor Noyer Foncé architectural pour dressing et niche',
+      imageUrl: SAMPLE_PRODUCT_IMAGES.dressing,
+    },
+    {
+      id: 'mat_gris_anthracite',
+      label: 'Gris Anthracite Mat 18mm',
+      category: 'caisson',
+      pricePerM2: 540,
+      description: 'Mélaminé / Laqué Gris Anthracite contemporain anti-traces',
+      imageUrl: SAMPLE_PRODUCT_IMAGES.facade,
+    },
+    {
+      id: 'mat_noir_mat',
+      label: 'Noir Mat / Super Mat 18mm',
+      category: 'facade',
+      pricePerM2: 640,
+      description: 'Panneau Noir Super Mat velouté pour façades et caissons design',
+      imageUrl: SAMPLE_PRODUCT_IMAGES.facade,
+    },
+    {
+      id: 'mat_cachemire',
+      label: 'Cachemire Mat 18mm (Beige Doux)',
+      category: 'facade',
+      pricePerM2: 590,
+      description: 'Finition Cachemire mat chaleureuse très demandée en cuisine & dressing',
+      imageUrl: SAMPLE_PRODUCT_IMAGES.facade,
+    },
   ],
   caissonPresets: [
     // --- FANCY WOOD : CAISSONS BAS LATTE MELANINE BLANC (Page 1) ---
@@ -114,6 +161,7 @@ export const DEFAULT_TARIFFS: TariffCatalog = {
     { id: 'fw_bas_900_plaque', label: 'CAISSON BAS 700*900*580 LATTE BLANC PLAQUE', category: 'caissons_bas', defaultWidthCm: 90, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 655, priceTtc: 655, priceHt: 545.83, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_bas_angle_c', label: 'CAISSON BAS 700*930*930*580 LATTE BLANC EN C', category: 'caissons_bas', defaultWidthCm: 93, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1577, priceTtc: 1577, priceHt: 1314.17, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_bas_angle_l', label: 'CAISSON BAS 700*930*930*580 LATTE BLANC EN L', category: 'caissons_bas', defaultWidthCm: 93, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1660, priceTtc: 1660, priceHt: 1383.33, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
+    { id: 'fw_bas_coin_ferme', label: 'CAISSON BAS COIN FERME / كوان مسدود 700*1000*580', category: 'caissons_bas', defaultWidthCm: 100, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1450, priceTtc: 1450, priceHt: 1208.33, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     // --- FANCY WOOD : COLONNES & SEMI-COLONNES LATTE MELANINE BLANC (Page 1) ---
     { id: 'fw_col_2200', label: 'CAISSON COLONNE 2200*600*580 LATTE BLANC', category: 'colonnes', defaultWidthCm: 60, defaultHeightCm: 220, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 2900, priceTtc: 2900, priceHt: 2416.67, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_col_four_2000', label: 'CAISSON COLONNE FOUR 2000*600*580 LATTE BLANC', category: 'colonnes', defaultWidthCm: 60, defaultHeightCm: 200, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1733, priceTtc: 1733, priceHt: 1444.17, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
@@ -136,6 +184,7 @@ export const DEFAULT_TARIFFS: TariffCatalog = {
     { id: 'fw_haut_700_600', label: 'CAISSON HAUT 700*600*330 LATTE BLANC', category: 'caissons_hauts', defaultWidthCm: 60, defaultHeightCm: 70, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 589, priceTtc: 589, priceHt: 490.83, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_haut_700_630_c', label: 'CAISSON HAUT 700*630*330 LATTE BLANC EN C', category: 'caissons_hauts', defaultWidthCm: 63, defaultHeightCm: 70, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 1025, priceTtc: 1025, priceHt: 854.17, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_haut_700_630_l', label: 'CAISSON HAUT 700*630*630*330 LATTE BLANC EN L', category: 'caissons_hauts', defaultWidthCm: 63, defaultHeightCm: 70, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 1055, priceTtc: 1055, priceHt: 879.17, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
+    { id: 'fw_haut_coin_ferme', label: 'CAISSON HAUT COIN FERME / كوان مسدود 700*800*330', category: 'caissons_hauts', defaultWidthCm: 80, defaultHeightCm: 70, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 980, priceTtc: 980, priceHt: 816.67, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_haut_700_700', label: 'CAISSON HAUT 700*700*330 LATTE BLANC', category: 'caissons_hauts', defaultWidthCm: 70, defaultHeightCm: 70, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 699, priceTtc: 699, priceHt: 582.5, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_haut_700_800', label: 'CAISSON HAUT 700*800*330 LATTE BLANC', category: 'caissons_hauts', defaultWidthCm: 80, defaultHeightCm: 70, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 718, priceTtc: 718, priceHt: 598.33, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_haut_700_900', label: 'CAISSON HAUT 700*900*330 LATTE BLANC', category: 'caissons_hauts', defaultWidthCm: 90, defaultHeightCm: 70, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 785, priceTtc: 785, priceHt: 654.17, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
@@ -915,16 +964,14 @@ export function mergeDefaultTariffImages(saved: TariffCatalog): TariffCatalog {
       return def?.imageUrl ? { ...item, imageUrl: def.imageUrl } : item;
     });
 
-  // Materials: ensure mat_latte_blanc and mat_cmc_sgl exist
+  // Materials: ensure core & configurator finish materials exist without overwriting edited prices
   const savedMaterials = saved.materials ?? [];
-  const hasLatteBlanc = savedMaterials.some((m) => m.id === 'mat_latte_blanc');
-  const hasCmcSgl = savedMaterials.some((m) => m.id === 'mat_cmc_sgl');
-  const extraMaterials: TariffCatalog['materials'] = [];
-  if (!hasLatteBlanc) extraMaterials.push(DEFAULT_TARIFFS.materials[0]);
-  const sglMatDef = DEFAULT_TARIFFS.materials.find((m) => m.id === 'mat_cmc_sgl');
-  const baseMats = hasLatteBlanc ? savedMaterials : [...extraMaterials, ...savedMaterials];
-  const withSglMat = !hasCmcSgl && sglMatDef ? [...baseMats, sglMatDef] : baseMats;
-  const mergedMaterials = mergeList(withSglMat, DEFAULT_TARIFFS.materials);
+  const existingIds = new Set(savedMaterials.map((m) => m.id));
+  const missingDefaults = DEFAULT_TARIFFS.materials.filter(
+    (m) => !existingIds.has(m.id)
+  );
+  const combinedMaterials = [...savedMaterials, ...missingDefaults];
+  const mergedMaterials = mergeList(combinedMaterials, DEFAULT_TARIFFS.materials);
 
   // Caissons: upgrade legacy mock presets to the 51 official Fancy Wood presets
   const savedCaissons = saved.caissonPresets ?? [];
@@ -962,6 +1009,12 @@ export function mergeDefaultTariffImages(saved: TariffCatalog): TariffCatalog {
         imageUrl: item.imageUrl || def.imageUrl,
       };
     });
+    for (const cornerDefId of ['fw_bas_coin_ferme', 'fw_haut_coin_ferme']) {
+      if (!mergedCaissons.some((c) => c.id === cornerDefId)) {
+        const cornerDef = DEFAULT_TARIFFS.caissonPresets.find((d) => d.id === cornerDefId);
+        if (cornerDef) mergedCaissons.push(cornerDef);
+      }
+    }
   }
 
   // BLAUER: upgrade legacy mock BLAUER entries to the full 43-item official PDF catalog
@@ -1101,12 +1154,66 @@ export function migrateLegacyDevisBlauer(
   return changed ? { ...devis, caissons: migratedCaissons, blauer: migratedBlauer } : devis;
 }
 
+export function createEmptyContract(): ContractDetails {
+  return {
+    cinClient: '',
+    cinArtisan: '',
+    ice: '',
+    forme: '',
+    materiaux: '',
+    materiauxEdited: false,
+    delai: '',
+    lieu: '',
+    dismantleOldKitchen: false,
+  };
+}
+
+export function createDefaultDebitageState(): DebitageState {
+  return {
+    workType: 'cuisine',
+    customized: false,
+    pieces: [],
+    settings: {
+      sheetLengthMm: 2800,
+      sheetWidthMm: 1220,
+      wastePercent: 10,
+      panelThicknessMm: 18,
+      panelPriceMad: 0,
+      chantPricePerMlMad: 0,
+    },
+    caissonOverrides: {},
+    doorOverrides: {},
+  };
+}
+
+export function createDefaultProfitability(): WorkshopProfitability {
+  return {
+    woodAndChantCostOverride: null,
+    marbleCostMad: 0,
+    blauerCostMad: 0,
+    laborCostMad: 0,
+    transportMiscCostMad: 0,
+    notes: '',
+  };
+}
+
+export function createDefaultPayments(): ProjectPayments {
+  return {
+    tranches: [
+      { id: 'commande', percent: 50, paidAmount: 0, date: '', method: 'Espèces', note: '' },
+      { id: 'livraison', percent: 30, paidAmount: 0, date: '', method: 'Espèces', note: '' },
+      { id: 'pose', percent: 20, paidAmount: 0, date: '', method: 'Espèces', note: '' },
+    ],
+  };
+}
+
 export function createSampleDevis(tariffs: TariffCatalog = DEFAULT_TARIFFS): DevisDocument {
   const today = new Date().toISOString().slice(0, 10);
   const seq = String(Math.floor(100 + Math.random() * 899));
   return {
     id: `devis_${Date.now()}`,
     updatedAt: new Date().toISOString(),
+    status: 'en_attente',
     client: {
       name: 'M. Karim Bennani',
       phone: '06 61 45 82 10',
@@ -1115,7 +1222,7 @@ export function createSampleDevis(tariffs: TariffCatalog = DEFAULT_TARIFFS): Dev
       reference: `DEV-${new Date().getFullYear()}-${seq}`,
       date: today,
       validityDays: 15,
-      paymentTerms: '40% à la commande · 40% à la livraison · 20% à la fin de pose',
+      paymentTerms: '50% à la commande · 30% à la livraison · 20% à la fin de pose',
       deliveryDelay: '20 à 25 jours ouvrables après validation des mesures',
       clientNotes: 'Cuisine en L avec îlot central, caissons Latté Mélaminé Blanc Fancy Wood, façades laqué mat et quartz blanc.',
     },
@@ -1305,6 +1412,11 @@ export function createSampleDevis(tariffs: TariffCatalog = DEFAULT_TARIFFS): Dev
       discountLabel: 'Remise commerciale',
       tvaPercent: tariffs.defaultSettings.tvaPercent,
     },
+    contract: createEmptyContract(),
+    debitage: createDefaultDebitageState(),
+    profitability: createDefaultProfitability(),
+    payments: createDefaultPayments(),
+    advancePaidMad: 0,
   };
 }
 
@@ -1314,6 +1426,7 @@ export function createEmptyDevis(tariffs: TariffCatalog = DEFAULT_TARIFFS): Devi
   return {
     id: `devis_${Date.now()}`,
     updatedAt: new Date().toISOString(),
+    status: 'en_attente',
     client: {
       name: '',
       phone: '',
@@ -1322,7 +1435,7 @@ export function createEmptyDevis(tariffs: TariffCatalog = DEFAULT_TARIFFS): Devi
       reference: `DEV-${new Date().getFullYear()}-${seq}`,
       date: today,
       validityDays: 15,
-      paymentTerms: '40% à la commande · 40% à la livraison · 20% à la fin de pose',
+      paymentTerms: '50% à la commande · 30% à la livraison · 20% à la fin de pose',
       deliveryDelay: '20 à 25 jours ouvrables',
       clientNotes: '',
     },
@@ -1360,5 +1473,10 @@ export function createEmptyDevis(tariffs: TariffCatalog = DEFAULT_TARIFFS): Devi
       discountLabel: 'Remise commerciale',
       tvaPercent: tariffs.defaultSettings.tvaPercent,
     },
+    contract: createEmptyContract(),
+    debitage: createDefaultDebitageState(),
+    profitability: createDefaultProfitability(),
+    payments: createDefaultPayments(),
+    advancePaidMad: 0,
   };
 }

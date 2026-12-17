@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ImagePlus, X } from 'lucide-react';
 import { compressImageToDataUrl } from '../utils/calculations';
+import { useLanguage } from '../utils/i18n';
 
 interface ProductImageSlotProps {
   imageUrl?: string;
@@ -18,6 +19,7 @@ export const ProductImageSlot: React.FC<ProductImageSlotProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const [imgError, setImgError] = useState(false);
   const [busy, setBusy] = useState(false);
+  const { t } = useLanguage();
 
   const dims =
     size === 'sm'
@@ -50,7 +52,7 @@ export const ProductImageSlot: React.FC<ProductImageSlotProps> = ({
         accept="image/*"
         onChange={handleFileChange}
         className="hidden"
-        aria-label={`Photo ${alt}`}
+        aria-label={`${t('Photo', 'صورة')} ${alt}`}
       />
 
       {imageUrl && !imgError ? (
@@ -58,7 +60,7 @@ export const ProductImageSlot: React.FC<ProductImageSlotProps> = ({
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            title="Changer la photo"
+            title={t('Changer la photo', 'تغيير الصورة')}
             className="w-full h-full block focus:outline-none"
           >
             <img
@@ -75,8 +77,8 @@ export const ProductImageSlot: React.FC<ProductImageSlotProps> = ({
               e.stopPropagation();
               onChange(undefined);
             }}
-            title="Supprimer la photo"
-            className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+            title={t('Supprimer la photo', 'حذف الصورة')}
+            className="absolute top-0.5 end-0.5 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
           >
             <X className="w-2.5 h-2.5" />
           </button>
@@ -86,11 +88,11 @@ export const ProductImageSlot: React.FC<ProductImageSlotProps> = ({
           type="button"
           onClick={() => inputRef.current?.click()}
           disabled={busy}
-          title="Ajouter une photo produit"
+          title={t('Ajouter une photo produit', 'إضافة صورة المنتج')}
           className="w-full h-full rounded-lg border border-dashed border-[#CFC9BC] bg-[#FAF9F6] hover:border-[#9A6B32] hover:bg-[#FCF9F3] text-[#78746B] hover:text-[#9A6B32] flex flex-col items-center justify-center gap-0.5 transition-colors"
         >
           <ImagePlus className="w-4 h-4" />
-          {size !== 'sm' && <span className="text-[9px] font-medium">Photo</span>}
+          {size !== 'sm' && <span className="text-[9px] font-medium">{t('Photo', 'صورة')}</span>}
         </button>
       )}
     </div>

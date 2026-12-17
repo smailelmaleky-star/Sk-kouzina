@@ -1,10 +1,12 @@
 import {
+  BackType,
   CaissonCategory,
   CaissonLine,
   TariffCaissonPreset,
   TariffCatalog,
 } from '../types/devis';
 import { getCaissonUnitAtelierCost } from './calculations';
+import { getDefaultBackMountMode, getDefaultTopStyleForCaisson } from './debitage';
 
 export type ScanVariantHint =
   | 'standard'
@@ -39,49 +41,69 @@ export interface ScannedReviewRow {
   depthCm: number;
   quantity: number;
   variantHint: ScanVariantHint;
+  backType: BackType;
+  topStyle: 'traverses' | 'plafond';
 }
 
 export async function prepareScanImage(
   file: File,
-  maxDimension = 1024,
-  quality = 0.72
-): Promise<{ base64: string; mimeType: string; previewDataUrl: string }> {
+  maxDim = 1000,
+  quality = 0.7
+): Promise<{ base64: string; mimeType: string; previewDataUrl: string; sizeKb: number }> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Impossible de lire le fichier image.'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format image non pris en charge.'));
-      img.onload = () => {
-        const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+
+    const cleanup = () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+
+    img.onerror = () => {
+      cleanup();
+      reject(new Error('Format image non pris en charge.'));
+    };
+
+    img.onload = () => {
+      try {
+        const safeMax = Math.max(200, maxDim);
+        const scale = Math.min(1, safeMax / img.width, safeMax / img.height);
         const width = Math.max(1, Math.round(img.width * scale));
         const height = Math.max(1, Math.round(img.height * scale));
+
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          const fallbackUrl = String(reader.result);
-          const base64 = fallbackUrl.split(',')[1] ?? '';
-          resolve({
-            base64,
-            mimeType: file.type || 'image/jpeg',
-            previewDataUrl: fallbackUrl,
-          });
+          cleanup();
+          reject(new Error("Impossible d'initialiser le canvas de compression."));
           return;
         }
+
+        // White background ensures transparent PNGs flatten cleanly into JPEG
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
+
         const dataUrl = canvas.toDataURL('image/jpeg', quality);
         const base64 = dataUrl.split(',')[1] ?? '';
+        const sizeKb = Math.max(1, Math.round((base64.length * 3) / 4 / 1024));
+        cleanup();
         resolve({
           base64,
           mimeType: 'image/jpeg',
           previewDataUrl: dataUrl,
+          sizeKb,
         });
-      };
-      img.src = String(reader.result);
+      } catch (err) {
+        cleanup();
+        reject(
+          err instanceof Error ? err : new Error("Erreur lors de la compression de l'image.")
+        );
+      }
     };
-    reader.readAsDataURL(file);
+
+    img.src = objectUrl;
   });
 }
 
@@ -151,7 +173,8 @@ export function matchScannedItemToPreset(
 
 export function buildReviewRowsFromScan(
   items: ScannedCaissonItem[],
-  tariffs: TariffCatalog
+  tariffs: TariffCatalog,
+  defaultBackType?: BackType
 ): ScannedReviewRow[] {
   const defaultMaterial =
     tariffs.materials.find((m) => m.id === 'mat_latte_blanc')?.id ??
@@ -161,6 +184,8 @@ export function buildReviewRowsFromScan(
   return items.map((item, idx) => {
     const matched = matchScannedItemToPreset(item, tariffs.caissonPresets);
     if (matched) {
+      const rowBackType: BackType =
+        defaultBackType ?? (matched.category === 'niche' ? 'none' : 'hdf_5mm');
       return {
         rowId: `scan_${Date.now()}_${idx}`,
         rawText: item.rawText || `${item.heightCm} × ${item.widthCm} × ${item.depthCm}`,
@@ -173,6 +198,11 @@ export function buildReviewRowsFromScan(
         depthCm: matched.defaultDepthCm,
         quantity: item.quantity,
         variantHint: item.variantHint,
+        backType: rowBackType,
+        topStyle: getDefaultTopStyleForCaisson({
+          category: matched.category,
+          label: matched.label,
+        }),
       };
     }
 
@@ -197,11 +227,15 @@ export function buildReviewRowsFromScan(
                 ? ' PLAQUE'
                 : '';
 
+    const fullLabel = `${catLabel} ${Math.round(item.heightCm * 10)}*${Math.round(item.widthCm * 10)}*${Math.round(item.depthCm * 10)}${suffix} (Sur mesure)`;
+    const rowBackType: BackType =
+      defaultBackType ?? (item.categoryHint === 'niche' ? 'none' : 'hdf_5mm');
+
     return {
       rowId: `scan_${Date.now()}_${idx}`,
       rawText: item.rawText || `${item.heightCm} × ${item.widthCm} × ${item.depthCm}`,
       presetId: null,
-      label: `${catLabel} ${Math.round(item.heightCm * 10)}*${Math.round(item.widthCm * 10)}*${Math.round(item.depthCm * 10)}${suffix} (Sur mesure)`,
+      label: fullLabel,
       category: item.categoryHint,
       materialId: defaultMaterial,
       widthCm: item.widthCm,
@@ -209,6 +243,11 @@ export function buildReviewRowsFromScan(
       depthCm: item.depthCm,
       quantity: item.quantity,
       variantHint: item.variantHint,
+      backType: rowBackType,
+      topStyle: getDefaultTopStyleForCaisson({
+        category: item.categoryHint,
+        label: fullLabel,
+      }),
     };
   });
 }
@@ -264,5 +303,9 @@ export function convertReviewRowsToCaissonLines(rows: ScannedReviewRow[]): Caiss
     quantity: Math.max(1, row.quantity),
     pricingMode: row.presetId ? 'unite' : 'm2',
     unitPriceOverride: null,
+    backType: row.backType,
+    withoutBack: row.backType === 'none',
+    backMount: getDefaultBackMountMode(row.backType),
+    topStyle: row.topStyle,
   }));
 }
