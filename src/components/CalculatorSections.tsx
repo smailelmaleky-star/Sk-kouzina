@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Box,
   Camera,
   Plus,
   Trash2,
@@ -46,6 +47,7 @@ import {
 } from '../utils/calculations';
 import {
   WORK_TYPE_RULES,
+  applyConfiguratorEditToDevis,
   applySketchImportToDevis,
   detectCaissonShapeAndWing2,
   getDefaultBackMountMode,
@@ -64,7 +66,11 @@ import {
 import { ProductImageSlot } from './ProductImageSlot';
 import { CaissonScannerModal } from './CaissonScannerModal';
 import { SketchScannerModal } from './SketchScannerModal';
-import { Configurator2DModal, Configurator2DPayload } from './Configurator2DModal';
+import {
+  Configurator2DModal,
+  Configurator2DPayload,
+  ConfiguratorEditTarget,
+} from './Configurator2DModal';
 import { LogoUploader } from './LogoUploader';
 import { NullableNumericInput, NumericInput } from './NumericInput';
 
@@ -458,6 +464,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
   const [scannerOpen, setScannerOpen] = useState<boolean>(false);
   const [sketchScannerOpen, setSketchScannerOpen] = useState<boolean>(false);
   const [configuratorOpen, setConfiguratorOpen] = useState<boolean>(false);
+  const [editingItem, setEditingItem] = useState<ConfiguratorEditTarget | null>(null);
   const { lang, t } = useLanguage();
 
   const debitageState = devis.debitage ?? createDefaultDebitageState();
@@ -718,6 +725,22 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
   };
 
   const handleSendFromConfigurator2D = (payload: Configurator2DPayload) => {
+    if (payload.editingCaissonId) {
+      onUpdate((prev) =>
+        applyConfiguratorEditToDevis(prev, {
+          editingCaissonId: payload.editingCaissonId!,
+          workType: payload.workType,
+          caissons: payload.caissons,
+          overrides: payload.overrides,
+          doors: payload.doors,
+          doorOverrides: payload.doorOverrides,
+          blauerLines: payload.blauerLines,
+          verinQtyDelta: payload.verinQtyDelta,
+        })
+      );
+      setEditingItem(null);
+      return;
+    }
     onUpdate((prev) =>
       applySketchImportToDevis(prev, {
         workType: payload.workType,
@@ -731,6 +754,15 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
         replaceExisting: false,
       })
     );
+  };
+
+  const handleOpenEdit3D = (caisson: CaissonLine) => {
+    setEditingItem({
+      caisson,
+      override: debitageState.caissonOverrides?.[caisson.id],
+      workType,
+    });
+    setConfiguratorOpen(true);
   };
 
   return (
@@ -1067,7 +1099,20 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
                     />
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEdit3D(c)}
+                      title={t(
+                        'Modifier dans le configurateur et inspecter en 3D',
+                        'تعديل العنصر ومعاينته في ثلاثي الأبعاد 3D'
+                      )}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold bg-[#141311] text-[#D4AF37] border border-[#D4AF37]/60 hover:bg-[#24221E] rounded-md transition-colors whitespace-nowrap"
+                    >
+                      <Box className="w-3.5 h-3.5" />
+                      <span>{t('Modifier & 3D', 'تعديل & 3D')}</span>
+                    </button>
+
                     <select
                       value={c.category}
                       onChange={(e) =>
@@ -1376,9 +1421,14 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
         isOpen={configuratorOpen}
         initialWorkType={workType}
         initialBackType={projectDefaultBackType}
+        editingItem={editingItem}
+        isAdmin={isAdmin}
         tariffs={tariffs}
         settings={debitageState.settings}
-        onClose={() => setConfiguratorOpen(false)}
+        onClose={() => {
+          setConfiguratorOpen(false);
+          setEditingItem(null);
+        }}
         onSendToQuoteAndDebitage={handleSendFromConfigurator2D}
       />
     </div>

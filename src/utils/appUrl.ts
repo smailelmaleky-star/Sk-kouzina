@@ -68,7 +68,7 @@ export interface SanitizeUrlResult {
 
 /**
  * Retourne automatiquement l'URL publique Render statique propre
- * (https://sk-kouzina-site.onrender.com/) par défaut lorsque le domaine courant
+ * (https://sk-kouzina-devis.onrender.com/) par défaut lorsque le domaine courant
  * est un lien d'aperçu/développement bloqué, localhost ou un ancien domaine.
  */
 export function getDefaultPublicAppUrl(): string {
@@ -197,7 +197,7 @@ export function loadStoredPublicAppUrl(): string | null {
 }
 
 /**
- * Garantit qu'une URL de publication propre (par défaut https://sk-kouzina-site.onrender.com/)
+ * Garantit qu'une URL de publication propre (par défaut https://sk-kouzina-devis.onrender.com/)
  * remplace automatiquement tout ancien domaine (skkouzina.ma) ou lien d'aperçu bloqué
  * dans localStorage au chargement de l'application et du panneau Admin.
  */

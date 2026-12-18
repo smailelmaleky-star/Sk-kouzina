@@ -5,13 +5,17 @@ import {
   CaissonCategory,
   CaissonLine,
   CaissonShape,
+  CornerOrientation,
+  CornerShelfMode,
   DebitageCaissonOverride,
   DebitageDoorOverride,
   DebitagePiece,
   DebitageSheetSettings,
   DevisDocument,
   DoorLine,
+  DoorSheetMode,
   TariffCatalog,
+  TariffMaterial,
   WorkType,
 } from '../types/devis';
 
@@ -21,6 +25,168 @@ export const PANNEAU_8_BACK_MATERIAL = 'Fond arrière Panneau 8mm';
 export function isThinBackMaterial(materialName: string): boolean {
   const m = (materialName || '').trim();
   return m === HDF_BACK_MATERIAL || m === PANNEAU_8_BACK_MATERIAL;
+}
+
+/**
+ * Détecte un ancien libellé "Fond arrière Panneau 18mm" (épaisseur >= 10mm)
+ * pour le fusionner automatiquement dans le même pool de découpe que le caisson/Niche.
+ */
+export function isThickBackMaterialLabel(materialName: string): boolean {
+  const m = (materialName || '').trim();
+  return /^Fond arri[èe]re Panneau\s+(?:1\d|[2-4]\d)mm$/i.test(m);
+}
+
+/**
+ * Calcule la position exacte des étagères (en mm depuis le bas de la zone utile `upperH`)
+ * ainsi que la hauteur libre restante en haut (négative en cas de dépassement).
+ */
+export function computeShelfLayoutMm(
+  upperH: number,
+  shelfCount: number,
+  E: number,
+  customClearancesMm?: number[]
+): {
+  clearancesMm: number[];
+  centersFromBottomMm: number[];
+  remainingTopMm: number;
+  equalGapMm: number;
+  isOverflow: boolean;
+} {
+  const count = Math.max(0, Math.round(shelfCount));
+  const safeUpper = Math.max(0, Math.round(upperH));
+  const safeE = Math.max(10, Math.round(E));
+  const totalThickness = count * safeE;
+  const freeSpace = safeUpper - totalThickness;
+  const equalGapMm =
+    count >= 0 ? Math.max(0, Math.round(freeSpace / (count + 1))) : 0;
+
+  if (count === 0) {
+    return {
+      clearancesMm: [],
+      centersFromBottomMm: [],
+      remainingTopMm: safeUpper,
+      equalGapMm: safeUpper,
+      isOverflow: false,
+    };
+  }
+
+  const hasCustom =
+    Array.isArray(customClearancesMm) && customClearancesMm.length > 0;
+  const clearancesMm: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const raw = hasCustom ? customClearancesMm![i] : undefined;
+    const gap =
+      raw !== undefined && Number.isFinite(raw) && raw >= 0
+        ? Math.round(raw)
+        : equalGapMm;
+    clearancesMm.push(gap);
+  }
+
+  const centersFromBottomMm: number[] = [];
+  let cursor = 0;
+  for (let i = 0; i < count; i += 1) {
+    cursor += clearancesMm[i];
+    centersFromBottomMm.push(cursor + safeE / 2);
+    cursor += safeE;
+  }
+
+  const remainingTopMm = safeUpper - cursor;
+  return {
+    clearancesMm,
+    centersFromBottomMm,
+    remainingTopMm,
+    equalGapMm,
+    isOverflow: remainingTopMm < 0,
+  };
+}
+
+/**
+ * Retourne le matériau High Gloss dédié pour les portes / façades.
+ */
+export function findHighGlossMaterial(tariffs: TariffCatalog): TariffMaterial {
+  const exact = tariffs.materials.find((m) => m.id === 'mat_mdf_acrylique');
+  if (exact) return exact;
+  const byName = tariffs.materials.find((m) => /high\s*gloss|acrylique/i.test(m.label));
+  if (byName) return byName;
+  const facade = tariffs.materials.find((m) => m.category === 'facade');
+  if (facade) return facade;
+  return (
+    tariffs.materials[0] ?? {
+      id: 'mat_mdf_acrylique',
+      label: 'Acrylique High Gloss / Anti-traces',
+      category: 'facade',
+      pricePerM2: 860,
+      description: 'Feuille dédiée High Gloss',
+    }
+  );
+}
+
+/**
+ * Résout le matériau / pool de feuille de coupe pour une porte selon le mode choisi :
+ * - 'high_gloss' : feuille dédiée High Gloss
+ * - 'same_as_caisson' : même panneau que le caisson / Niche lié (ou premier caisson du projet)
+ */
+export function resolveDoorMaterialForDebitage(
+  door: DoorLine,
+  override: DebitageDoorOverride | undefined,
+  devis: DevisDocument,
+  tariffs: TariffCatalog
+): { materialId: string; materialName: string; mode: DoorSheetMode | 'custom' } {
+  const effectiveMode =
+    override?.doorSheetMode ??
+    door.doorSheetMode ??
+    devis.debitage?.defaultDoorSheetMode;
+
+  if (effectiveMode === 'same_as_caisson') {
+    const linkedId = override?.linkedCaissonId ?? door.linkedCaissonId;
+    let targetCaisson = linkedId
+      ? devis.caissons.find((c) => c.id === linkedId)
+      : undefined;
+    if (!targetCaisson && door.label.includes('—')) {
+      const suffix = door.label.split('—').pop()?.trim().toLowerCase() || '';
+      if (suffix) {
+        targetCaisson = devis.caissons.find(
+          (c) =>
+            c.label.trim().toLowerCase() === suffix ||
+            suffix.includes(c.label.trim().toLowerCase()) ||
+            c.label.trim().toLowerCase().includes(suffix)
+        );
+      }
+    }
+    if (!targetCaisson) {
+      targetCaisson = devis.caissons[0];
+    }
+    if (targetCaisson) {
+      const mat = tariffs.materials.find((m) => m.id === targetCaisson!.materialId);
+      return {
+        materialId: targetCaisson.materialId,
+        materialName: mat?.label ?? 'Latté Mélaminé 18mm',
+        mode: 'same_as_caisson',
+      };
+    }
+  }
+
+  if (effectiveMode === 'high_gloss') {
+    const hg = findHighGlossMaterial(tariffs);
+    return {
+      materialId: hg.id,
+      materialName: hg.label,
+      mode: 'high_gloss',
+    };
+  }
+
+  const currentMat = tariffs.materials.find((m) => m.id === door.materialId);
+  const label = currentMat?.label ?? 'Façade sur mesure';
+  const inferredMode: DoorSheetMode | 'custom' = /high\s*gloss|acrylique/i.test(label)
+    ? 'high_gloss'
+    : devis.caissons.some((c) => c.materialId === door.materialId)
+      ? 'same_as_caisson'
+      : 'custom';
+  return {
+    materialId: door.materialId,
+    materialName: label,
+    mode: inferredMode,
+  };
 }
 
 export function getDefaultBackMountMode(backType: BackType): BackMountMode {
@@ -46,13 +212,16 @@ export function computeBackDeductionMm(
 
 export function getBackPieceMaterialName(
   backType: BackType,
-  _caissonMaterialName: string,
+  caissonMaterialName: string,
   panelThicknessMm: number
 ): string {
   const E = Math.max(10, Math.min(40, Number.isFinite(panelThicknessMm) ? panelThicknessMm : 18));
   if (backType === 'hdf_5mm') return HDF_BACK_MATERIAL;
   if (backType === 'panneau_8mm') return PANNEAU_8_BACK_MATERIAL;
-  if (backType === 'panneau_18mm') return `Fond arrière Panneau ${E}mm`;
+  if (backType === 'panneau_18mm') {
+    const baseMat = (caissonMaterialName || '').trim();
+    return baseMat || `Panneau ${E}mm`;
+  }
   return '';
 }
 
@@ -187,6 +356,8 @@ export interface CaissonDebitageCard {
   moduleCount: number;
   caissonShape: CaissonShape;
   secondWidthMm: number;
+  cornerOrientation?: CornerOrientation;
+  cornerShelfMode?: CornerShelfMode;
   materialName: string;
   pieces: DebitagePiece[];
   hasCustomPieces: boolean;
@@ -529,6 +700,10 @@ export interface StructureDecompositionInput {
   moduleCount?: number;
   caissonShape?: CaissonShape;
   secondWidthMm?: number;
+  cornerOrientation?: CornerOrientation;
+  cornerShelfMode?: CornerShelfMode;
+  wing1ShelfCount?: number;
+  wing2ShelfCount?: number;
 }
 
 function buildStandardBackPieces(params: {
@@ -741,7 +916,49 @@ export function decomposeStructureToPieces(
       }
     );
 
-    if (safeShelves > 0) {
+    const cornerShelfMode: CornerShelfMode = input.cornerShelfMode ?? 'l_shape';
+    if (cornerShelfMode === 'per_wing') {
+      const w1Count = Math.max(0, Math.round(input.wing1ShelfCount ?? safeShelves));
+      const w2Count = Math.max(0, Math.round(input.wing2ShelfCount ?? 0));
+      const wing1ShelfLen = Math.max(80, L1 - safeP - E);
+      const wing2ShelfLen = Math.max(80, L2 - safeP - E);
+      if (w1Count > 0) {
+        pieces.push({
+          id: `${input.idPrefix}_angle_etag_aile1`,
+          sourceType: 'caisson',
+          sourceId: input.sourceId,
+          sourceLabel: input.sourceLabel,
+          partName:
+            backThicknessMm > 0
+              ? `Étagère(s) droites Aile 1 (${wing1ShelfLen}×${interiorDepth} · -${backThicknessMm}mm fond)`
+              : `Étagère(s) droites Aile 1 (${wing1ShelfLen}×${interiorDepth})`,
+          materialName: input.materialName,
+          lengthMm: wing1ShelfLen,
+          widthMm: interiorDepth,
+          quantity: w1Count * safeQty,
+          chantLong: 1,
+          chantLarge: 0,
+        });
+      }
+      if (w2Count > 0) {
+        pieces.push({
+          id: `${input.idPrefix}_angle_etag_aile2`,
+          sourceType: 'caisson',
+          sourceId: input.sourceId,
+          sourceLabel: input.sourceLabel,
+          partName:
+            backThicknessMm > 0
+              ? `Étagère(s) droites Aile 2 (${wing2ShelfLen}×${interiorDepth} · -${backThicknessMm}mm fond)`
+              : `Étagère(s) droites Aile 2 (${wing2ShelfLen}×${interiorDepth})`,
+          materialName: input.materialName,
+          lengthMm: wing2ShelfLen,
+          widthMm: interiorDepth,
+          quantity: w2Count * safeQty,
+          chantLong: 1,
+          chantLarge: 0,
+        });
+      }
+    } else if (safeShelves > 0) {
       const shelfL1 = Math.max(80, L1 - backThicknessMm);
       const shelfL2 = Math.max(80, L2 - backThicknessMm);
       pieces.push({
@@ -1291,6 +1508,8 @@ export function generatePiecesForSingleCaisson(
   moduleCount: number;
   caissonShape: CaissonShape;
   secondWidthMm: number;
+  cornerOrientation: CornerOrientation;
+  cornerShelfMode: CornerShelfMode;
   materialName: string;
   pieces: DebitagePiece[];
 } {
@@ -1371,6 +1590,13 @@ export function generatePiecesForSingleCaisson(
         ? Math.round(c.secondWidthCm * 10)
         : detected.secondWidthMm;
 
+  const cornerOrientation: CornerOrientation =
+    override?.cornerOrientation ?? c.cornerOrientation ?? 'left';
+  const cornerShelfMode: CornerShelfMode =
+    override?.cornerShelfMode ?? c.cornerShelfMode ?? 'l_shape';
+  const wing1ShelfCount = override?.wing1ShelfCount ?? c.wing1ShelfCount;
+  const wing2ShelfCount = override?.wing2ShelfCount ?? c.wing2ShelfCount;
+
   const pieces = decomposeStructureToPieces({
     idPrefix: `deb_${c.id}`,
     sourceId: c.id,
@@ -1392,6 +1618,10 @@ export function generatePiecesForSingleCaisson(
     moduleCount,
     caissonShape,
     secondWidthMm,
+    cornerOrientation,
+    cornerShelfMode,
+    wing1ShelfCount,
+    wing2ShelfCount,
   });
 
   return {
@@ -1409,6 +1639,8 @@ export function generatePiecesForSingleCaisson(
     moduleCount,
     caissonShape,
     secondWidthMm,
+    cornerOrientation,
+    cornerShelfMode,
     materialName: matLabel,
     pieces,
   };
@@ -1472,7 +1704,14 @@ export function buildCaissonDebitageCards(
       devis.debitage?.defaultBackType
     );
     const hasCustomPieces = Array.isArray(override?.customPieces);
-    const pieces = hasCustomPieces ? override!.customPieces! : generated.pieces;
+    const rawPieces = hasCustomPieces ? override!.customPieces! : generated.pieces;
+    // Normalize any legacy "Fond arrière Panneau 18mm" piece so it ALWAYS shares the caisson/Niche pool
+    const pieces = rawPieces.map((p) => {
+      if (isThickBackMaterialLabel(p.materialName)) {
+        return { ...p, materialName: generated.materialName };
+      }
+      return p;
+    });
 
     let totalPiecesCount = 0;
     let panelNetSurfaceM2 = 0;
@@ -1518,6 +1757,8 @@ export function buildCaissonDebitageCards(
       moduleCount: generated.moduleCount,
       caissonShape: generated.caissonShape,
       secondWidthMm: generated.secondWidthMm,
+      cornerOrientation: generated.cornerOrientation,
+      cornerShelfMode: generated.cornerShelfMode,
       materialName: generated.materialName,
       pieces,
       hasCustomPieces,
@@ -1563,9 +1804,8 @@ export function buildDoorDebitageCards(
         ? override.quantity
         : Math.max(0, Math.round(Number.isFinite(door.quantity) ? door.quantity : 0));
 
-    const materialName =
-      tariffs.materials.find((m) => m.id === door.materialId)?.label ??
-      'Façade sur mesure';
+    const resolvedMat = resolveDoorMaterialForDebitage(door, override, devis, tariffs);
+    const materialName = resolvedMat.materialName;
 
     const piece: DebitagePiece = {
       id: `deb_${door.id}_door`,
@@ -1615,14 +1855,29 @@ export function computeDebitageSummary(
   const { sheetAreaM2, wasteFactor, panelPriceMad, chantPricePerMlMad } =
     getSheetMetrics(settings);
 
+  // Identify primary non-thin caisson/panel material so any orphaned "Fond arrière Panneau 18mm" joins the same pool
+  const primaryPanelMaterial =
+    pieces.find(
+      (p) =>
+        p.sourceType === 'caisson' &&
+        !isThinBackMaterial(p.materialName) &&
+        !isThickBackMaterialLabel(p.materialName) &&
+        (p.materialName || '').trim().length > 0
+    )?.materialName?.trim() || '';
+
   const map = new Map<string, DebitagePiece[]>();
   for (const p of pieces) {
-    const key = (p.materialName || '').trim() || 'Matériau non défini';
+    const rawKey = (p.materialName || '').trim() || 'Matériau non défini';
+    const key =
+      isThickBackMaterialLabel(rawKey) && primaryPanelMaterial
+        ? primaryPanelMaterial
+        : rawKey;
+    const normalizedPiece = key === rawKey ? p : { ...p, materialName: key };
     const existing = map.get(key);
     if (existing) {
-      existing.push(p);
+      existing.push(normalizedPiece);
     } else {
-      map.set(key, [p]);
+      map.set(key, [normalizedPiece]);
     }
   }
 
@@ -2222,3 +2477,118 @@ export function applySketchImportToDevis(
   };
 }
 
+/**
+ * Met à jour en place un caisson existant édité depuis le Configurateur 2D/3D,
+ * sans réinitialiser les autres éléments, les pièces manuelles ni les totaux du projet.
+ */
+export function applyConfiguratorEditToDevis(
+  prev: DevisDocument,
+  payload: {
+    editingCaissonId: string;
+    workType: WorkType;
+    caissons: CaissonLine[];
+    overrides: Record<string, DebitageCaissonOverride>;
+    doors?: DoorLine[];
+    doorOverrides?: Record<string, DebitageDoorOverride>;
+    blauerLines?: BlauerLine[];
+    verinQtyDelta?: number;
+  }
+): DevisDocument {
+  const current = prev.debitage ?? {
+    workType: payload.workType,
+    customized: false,
+    settings: DEFAULT_SETTINGS_FALLBACK,
+    pieces: [],
+    caissonOverrides: {},
+    doorOverrides: {},
+  };
+
+  const targetId = payload.editingCaissonId;
+  const primary = payload.caissons[0];
+  if (!primary) return prev;
+
+  const extraCaissons = payload.caissons.slice(1);
+  const existingIndex = prev.caissons.findIndex((c) => c.id === targetId);
+
+  let nextCaissons: CaissonLine[];
+  if (existingIndex === -1) {
+    nextCaissons = [...prev.caissons, ...payload.caissons];
+  } else {
+    const oldItem = prev.caissons[existingIndex];
+    const updatedPrimary: CaissonLine = {
+      ...oldItem,
+      ...primary,
+      id: targetId,
+      // Preserve pricing overrides, quantity, presetId & image unless changed
+      quantity: oldItem.quantity || primary.quantity || 1,
+      pricingMode: oldItem.pricingMode || primary.pricingMode,
+      unitPriceOverride: oldItem.unitPriceOverride,
+      presetId: oldItem.presetId,
+      imageUrl: oldItem.imageUrl,
+    };
+    nextCaissons = [...prev.caissons];
+    nextCaissons.splice(existingIndex, 1, updatedPrimary, ...extraCaissons);
+  }
+
+  const nextCaissonOverrides: Record<string, DebitageCaissonOverride> = {
+    ...(current.caissonOverrides ?? {}),
+  };
+
+  const incomingPrimaryOv = payload.overrides[primary.id];
+  if (incomingPrimaryOv) {
+    const oldOv = nextCaissonOverrides[targetId];
+    const remappedPieces = incomingPrimaryOv.customPieces?.map((p) => ({
+      ...p,
+      sourceId: targetId,
+      sourceLabel: primary.label,
+    }));
+    nextCaissonOverrides[targetId] = {
+      ...(oldOv ?? { included: true }),
+      ...incomingPrimaryOv,
+      included: oldOv ? oldOv.included : true,
+      quantity: oldOv?.quantity ?? prev.caissons[existingIndex]?.quantity ?? 1,
+      customPieces: remappedPieces,
+    };
+  }
+
+  for (const extra of extraCaissons) {
+    if (payload.overrides[extra.id]) {
+      nextCaissonOverrides[extra.id] = payload.overrides[extra.id];
+    }
+  }
+
+  // Only append newly configured doors if none already share the exact same label suffix
+  const existingDoorLabels = new Set(prev.doors.map((d) => d.label.trim().toLowerCase()));
+  const doorsToAdd = (payload.doors ?? []).filter(
+    (d) => !existingDoorLabels.has(d.label.trim().toLowerCase())
+  );
+  const nextDoors = doorsToAdd.length > 0 ? [...prev.doors, ...doorsToAdd] : prev.doors;
+
+  const nextDoorOverrides: Record<string, DebitageDoorOverride> = {
+    ...(current.doorOverrides ?? {}),
+  };
+  for (const d of doorsToAdd) {
+    if (payload.doorOverrides?.[d.id]) {
+      nextDoorOverrides[d.id] = payload.doorOverrides[d.id];
+    }
+  }
+
+  const existingBlauerLabels = new Set(prev.blauer.map((b) => b.label.trim().toLowerCase()));
+  const blauerToAdd = (payload.blauerLines ?? []).filter(
+    (b) => !existingBlauerLabels.has(b.label.trim().toLowerCase())
+  );
+  const nextBlauer = blauerToAdd.length > 0 ? [...prev.blauer, ...blauerToAdd] : prev.blauer;
+
+  return {
+    ...prev,
+    updatedAt: new Date().toISOString(),
+    caissons: nextCaissons,
+    doors: nextDoors,
+    blauer: nextBlauer,
+    debitage: {
+      ...current,
+      caissonOverrides: nextCaissonOverrides,
+      doorOverrides: nextDoorOverrides,
+    },
+  };
+}

@@ -16,11 +16,15 @@ import {
   BackMountMode,
   BlauerLine,
   CaissonLine,
+  CaissonShape,
+  CornerOrientation,
+  CornerShelfMode,
   DebitageCaissonOverride,
   DebitageDoorOverride,
   DebitagePiece,
   DebitageSheetSettings,
   DoorLine,
+  DoorSheetMode,
   HingeType,
   TariffCatalog,
   WorkType,
@@ -32,6 +36,9 @@ import {
   WORK_TYPE_RULES,
   computeBackDeductionMm,
   computeDebitageSummary,
+  computeShelfLayoutMm,
+  decomposeStructureToPieces,
+  findHighGlossMaterial,
   formatChantCode,
   getBackPieceMaterialName,
   getDefaultBackMountMode,
@@ -50,16 +57,24 @@ import {
   Furniture3DViewerHandle,
 } from './Furniture3DViewer';
 import { NumericInput } from './NumericInput';
+import { ShelfHeightsEditor } from './ShelfHeightsEditor';
 
-export type ConfiguratorWorkType = 'niche' | 'dressing' | 'placard';
+export type ConfiguratorWorkType = 'niche' | 'dressing' | 'placard' | 'cuisine';
 export type ConfiguratorBackType = 'hdf_5mm' | 'panneau_8mm' | 'panneau_18mm' | 'none';
 export type ConfiguratorDoorMode = 'none' | 'battante' | 'coulissante';
 export type DoorMountType = 'applique' | 'encastree';
 export type DoorOpeningDirection = 'left' | 'right' | 'alternating' | 'flap_down';
 export type NicheMountType = 'murale' | 'apparente';
 
+export interface ConfiguratorEditTarget {
+  caisson: CaissonLine;
+  override?: DebitageCaissonOverride;
+  workType?: WorkType;
+}
+
 export interface Configurator2DPayload {
   workType: ConfiguratorWorkType;
+  editingCaissonId?: string;
   caissons: CaissonLine[];
   overrides: Record<string, DebitageCaissonOverride>;
   doors: DoorLine[];
@@ -85,12 +100,15 @@ interface ColumnSpec {
   shelves: number;
   drawers: number;
   rails: number;
+  shelfClearancesMm?: number[];
 }
 
 interface Configurator2DModalProps {
   isOpen: boolean;
   initialWorkType?: WorkType;
   initialBackType?: ConfiguratorBackType;
+  editingItem?: ConfiguratorEditTarget | null;
+  isAdmin?: boolean;
   tariffs: TariffCatalog;
   settings: DebitageSheetSettings;
   onClose: () => void;
@@ -106,6 +124,7 @@ const PRESET_DEFAULTS: Record<
     heightMm: number;
     depthMm: number;
     backType: ConfiguratorBackType;
+    hasPlinthe100: boolean;
     columns: ColumnSpec[];
   }
 > = {
@@ -116,6 +135,7 @@ const PRESET_DEFAULTS: Record<
     heightMm: 2000,
     depthMm: 300,
     backType: 'none',
+    hasPlinthe100: false,
     columns: [
       { shelves: 4, drawers: 0, rails: 0 },
       { shelves: 4, drawers: 0, rails: 0 },
@@ -128,6 +148,7 @@ const PRESET_DEFAULTS: Record<
     heightMm: 2400,
     depthMm: 600,
     backType: 'hdf_5mm',
+    hasPlinthe100: false,
     columns: [
       { shelves: 4, drawers: 2, rails: 0 },
       { shelves: 1, drawers: 0, rails: 1 },
@@ -140,22 +161,57 @@ const PRESET_DEFAULTS: Record<
     heightMm: 2400,
     depthMm: 600,
     backType: 'hdf_5mm',
+    hasPlinthe100: false,
     columns: [
       { shelves: 4, drawers: 0, rails: 0 },
       { shelves: 1, drawers: 0, rails: 1 },
     ],
   },
+  cuisine: {
+    labelFr: 'Cuisine',
+    labelAr: 'مطبخ',
+    widthMm: 800,
+    heightMm: 700,
+    depthMm: 560,
+    backType: 'hdf_5mm',
+    hasPlinthe100: true,
+    columns: [{ shelves: 2, drawers: 0, rails: 0 }],
+  },
 };
 
 function resolveInitialType(wt?: WorkType): ConfiguratorWorkType {
-  if (wt === 'niche' || wt === 'dressing' || wt === 'placard') return wt;
+  if (wt === 'niche' || wt === 'dressing' || wt === 'placard' || wt === 'cuisine') return wt;
   return 'niche';
+}
+
+function mapCategoryToWorkType(category: CaissonLine['category'], fallback?: WorkType): ConfiguratorWorkType {
+  if (category === 'niche') return 'niche';
+  if (category === 'dressing') return 'dressing';
+  if (category === 'placard') return 'placard';
+  if (category === 'caissons_bas' || category === 'caissons_hauts' || category === 'colonnes') {
+    return 'cuisine';
+  }
+  return resolveInitialType(fallback);
+}
+
+function buildColumnsFromCounts(dividers: number, totalShelves: number): ColumnSpec[] {
+  const colCount = Math.max(1, Math.min(6, Math.round(dividers || 0) + 1));
+  const safeShelves = Math.max(0, Math.round(totalShelves || 0));
+  const base = Math.floor(safeShelves / colCount);
+  let rem = safeShelves - base * colCount;
+  return Array.from({ length: colCount }, () => {
+    const extra = rem > 0 ? 1 : 0;
+    if (rem > 0) rem -= 1;
+    return { shelves: base + extra, drawers: 0, rails: 0 };
+  });
 }
 
 export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
   isOpen,
   initialWorkType,
   initialBackType,
+  editingItem = null,
+  isAdmin = true,
   tariffs,
   settings,
   onClose,
@@ -172,6 +228,7 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
     'mat_latte_blanc';
 
   const defaultDoorMaterialId =
+    findHighGlossMaterial(tariffs)?.id ??
     tariffs.materials.find((m) => m.category === 'facade')?.id ??
     defaultMaterialId;
 
@@ -192,15 +249,138 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
   const [backMount, setBackMount] = useState<BackMountMode>(
     getDefaultBackMountMode(resolvedInitialBack)
   );
+  const [hasPlinthe100, setHasPlinthe100] = useState<boolean>(
+    initialPreset.hasPlinthe100
+  );
   const [columns, setColumns] = useState<ColumnSpec[]>(initialPreset.columns);
   const [moduleCount, setModuleCount] = useState<number>(1);
+  const [caissonShape, setCaissonShape] = useState<CaissonShape>('standard');
+  const [cornerWing2Mm, setCornerWing2Mm] = useState<number>(1200);
+  const [cornerOrientation, setCornerOrientation] = useState<CornerOrientation>('left');
+  const [cornerShelfMode, setCornerShelfMode] = useState<CornerShelfMode>('l_shape');
+  const [wing1ShelfCount, setWing1ShelfCount] = useState<number>(3);
+  const [wing2ShelfCount, setWing2ShelfCount] = useState<number>(3);
+  const [wing1ShelfClearancesMm, setWing1ShelfClearancesMm] = useState<number[] | undefined>(undefined);
+  const [wing2ShelfClearancesMm, setWing2ShelfClearancesMm] = useState<number[] | undefined>(undefined);
 
   useEffect(() => {
-    if (isOpen && initialBackType) {
+    if (!isOpen) return;
+    if (editingItem) {
+      const { caisson, override, workType: wt } = editingItem;
+      const mappedType = mapCategoryToWorkType(caisson.category, wt ?? initialWorkType);
+      const nextW = Math.max(
+        200,
+        Math.round(override?.widthMm ?? (caisson.widthCm || 80) * 10)
+      );
+      const nextH = Math.max(
+        200,
+        Math.round(override?.heightMm ?? (caisson.heightCm || 70) * 10)
+      );
+      const nextP = Math.max(
+        100,
+        Math.round(override?.depthMm ?? (caisson.depthCm || 56) * 10)
+      );
+      const resolvedBack: ConfiguratorBackType =
+        override?.backType ??
+        caisson.backType ??
+        (override?.withoutBack ?? caisson.withoutBack
+          ? 'none'
+          : mappedType === 'niche'
+            ? 'none'
+            : initialBackType ?? PRESET_DEFAULTS[mappedType].backType);
+      const resolvedMount =
+        override?.backMount ?? caisson.backMount ?? getDefaultBackMountMode(resolvedBack);
+      const resolvedSliding = Boolean(
+        override?.hasSlidingDoors ?? caisson.hasSlidingDoors
+      );
+      const resolvedDividers = override?.dividerCount ?? caisson.dividerCount ?? 0;
+      const defaultShelves =
+        mappedType === 'cuisine' && nextH < 1000 ? 2 : mappedType === 'niche' ? 4 : 2;
+      const resolvedShelves =
+        override?.shelfCount ?? caisson.shelfCount ?? defaultShelves;
+      const detectedPlinthe =
+        override?.hasPlinthe100 ??
+        caisson.hasPlinthe100 ??
+        Boolean(
+          (override?.plintheHeightMm ?? caisson.plintheHeightMm ?? 0) > 0 ||
+            override?.customPieces?.some((p) => p.partName.toLowerCase().includes('plinthe')) ||
+            caisson.category === 'caissons_bas'
+        );
+      const matchedMat = tariffs.materials.find((m) => m.id === caisson.materialId);
+
+      setConfigType(mappedType);
+      setCustomTitle(caisson.label || '');
+      if (matchedMat) setMaterialId(matchedMat.id);
+      setWidthMm(nextW);
+      setHeightMm(nextH);
+      setDepthMm(nextP);
+      setThicknessMm(settings.panelThicknessMm || 18);
+      setBackType(resolvedBack);
+      setBackMount(resolvedMount);
+      setHasPlinthe100(mappedType !== 'niche' && detectedPlinthe);
+      setModuleCount(Math.max(1, Math.min(4, override?.moduleCount ?? caisson.moduleCount ?? 1)));
+      const savedShape: CaissonShape =
+        (override?.caissonShape ?? caisson.caissonShape) === 'angle_l' &&
+        (mappedType === 'dressing' || mappedType === 'placard')
+          ? 'angle_l'
+          : 'standard';
+      setCaissonShape(savedShape);
+      const savedL2 =
+        override?.secondWidthMm ??
+        (caisson.secondWidthCm && caisson.secondWidthCm > 0
+          ? Math.round(caisson.secondWidthCm * 10)
+          : nextW);
+      setCornerWing2Mm(Math.max(400, savedL2));
+      setCornerOrientation(override?.cornerOrientation ?? caisson.cornerOrientation ?? 'left');
+      setCornerShelfMode(override?.cornerShelfMode ?? caisson.cornerShelfMode ?? 'l_shape');
+      setWing1ShelfCount(override?.wing1ShelfCount ?? caisson.wing1ShelfCount ?? resolvedShelves);
+      setWing2ShelfCount(override?.wing2ShelfCount ?? caisson.wing2ShelfCount ?? 3);
+      setWing1ShelfClearancesMm(
+        override?.wing1ShelfClearancesMm ?? caisson.wing1ShelfClearancesMm
+      );
+      setWing2ShelfClearancesMm(
+        override?.wing2ShelfClearancesMm ?? caisson.wing2ShelfClearancesMm
+      );
+      const savedLayouts = override?.columnLayouts ?? caisson.columnLayouts;
+      if (Array.isArray(savedLayouts) && savedLayouts.length > 0) {
+        setColumns(
+          savedLayouts.map((l) => ({
+            shelves: l.shelves,
+            drawers: l.drawers,
+            rails: l.rails,
+            shelfClearancesMm: l.shelfClearancesMm ? [...l.shelfClearancesMm] : undefined,
+          }))
+        );
+      } else {
+        const rebuiltCols = buildColumnsFromCounts(resolvedDividers, resolvedShelves);
+        const savedClearances = override?.shelfClearancesMm ?? caisson.shelfClearancesMm;
+        if (savedClearances && savedClearances.length > 0 && rebuiltCols.length > 0) {
+          rebuiltCols[0] = {
+            ...rebuiltCols[0],
+            shelfClearancesMm: [...savedClearances],
+          };
+        }
+        setColumns(rebuiltCols);
+      }
+      if (resolvedSliding) {
+        setDoorMode('coulissante');
+        setSlidingDoorCount(nextW >= 1800 ? 3 : 2);
+      } else if (mappedType === 'niche') {
+        setDoorMode('none');
+      } else {
+        setDoorMode('battante');
+        setHingedDoorCount(nextW >= 1100 ? 3 : 2);
+      }
+      setViewMode('3d');
+      setAllOpen3D(false);
+      return;
+    }
+
+    if (initialBackType) {
       setBackType(initialBackType);
       setBackMount(getDefaultBackMountMode(initialBackType));
     }
-  }, [isOpen, initialBackType]);
+  }, [isOpen, editingItem, initialBackType, initialWorkType, settings.panelThicknessMm, tariffs.materials]);
 
   // Doors configuration state
   const [doorMode, setDoorMode] = useState<ConfiguratorDoorMode>(
@@ -208,6 +388,7 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
   );
   const [doorMount, setDoorMount] = useState<DoorMountType>('applique');
   const [openingDirection, setOpeningDirection] = useState<DoorOpeningDirection>('alternating');
+  const [doorSheetMode, setDoorSheetMode] = useState<DoorSheetMode>('high_gloss');
   const [doorMaterialId, setDoorMaterialId] = useState<string>(defaultDoorMaterialId);
   const [hingedDoorCount, setHingedDoorCount] = useState<number>(2);
   const [doorGapMm, setDoorGapMm] = useState<number>(3);
@@ -227,8 +408,11 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
   const selectedMaterialLabel =
     selectedMaterialObj?.label ?? 'Latté Mélaminé 18mm';
 
+  const effectiveDoorMaterialId =
+    doorSheetMode === 'same_as_caisson' ? materialId : doorMaterialId;
+
   const selectedDoorMaterialObj = tariffs.materials.find(
-    (m) => m.id === doorMaterialId
+    (m) => m.id === effectiveDoorMaterialId
   );
   const selectedDoorMaterialLabel =
     selectedDoorMaterialObj?.label ?? 'Façade sur mesure';
@@ -239,8 +423,8 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
   );
 
   const doorFinish = useMemo(
-    () => resolveFinishFromMaterial(doorMaterialId, tariffs.materials),
-    [doorMaterialId, tariffs.materials]
+    () => resolveFinishFromMaterial(effectiveDoorMaterialId, tariffs.materials),
+    [effectiveDoorMaterialId, tariffs.materials]
   );
 
   const handleSelectFinishSwatch = (presetId: FinishPresetId) => {
@@ -290,9 +474,13 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
     }
     setColumns(p.columns.map((c) => ({ ...c })));
     setModuleCount(1);
+    if (nextType !== 'dressing' && nextType !== 'placard') {
+      setCaissonShape('standard');
+    }
+    setHasPlinthe100(p.hasPlinthe100);
     if (nextType === 'niche') {
       setDoorMode('none');
-    } else if (nextType === 'placard') {
+    } else if (nextType === 'placard' || nextType === 'cuisine') {
       setDoorMode('battante');
       setHingedDoorCount(2);
     } else {
@@ -300,6 +488,10 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
       setSlidingDoorCount(2);
     }
   };
+
+  const isCornerL =
+    (configType === 'dressing' || configType === 'placard') &&
+    caissonShape === 'angle_l';
 
   const handleSelectModuleCount = (nextCount: number) => {
     const clamped = Math.max(1, Math.min(4, nextCount));
@@ -317,7 +509,9 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
   };
 
   const effectiveModuleCount =
-    configType === 'niche' ? 1 : Math.max(1, Math.min(4, moduleCount));
+    configType === 'niche' || isCornerL
+      ? 1
+      : Math.max(1, Math.min(4, moduleCount));
 
   const handleColumnCountDelta = (delta: -1 | 1) => {
     setColumns((prev) => {
@@ -542,6 +736,69 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
     let railsAcc = 0;
 
     const perModuleLists: DebitagePiece[][] = moduleSpecs.map((mod) => {
+      if (isCornerL) {
+        const l1 = Math.max(400, safeL);
+        const l2 = Math.max(400, Math.round(cornerWing2Mm || safeL));
+        const totalLSh =
+          cornerShelfMode === 'per_wing'
+            ? wing1ShelfCount + wing2ShelfCount
+            : mod.cols[0]?.shelves ?? 0;
+        shelvesAcc += totalLSh;
+        const cornerPieces = decomposeStructureToPieces({
+          idPrefix: `${prefix}_angle`,
+          sourceLabel: effectiveLabel,
+          category: WORK_TYPE_RULES[configType].defaultCategory,
+          materialName: selectedMaterialLabel,
+          H: safeH,
+          L: l1,
+          P: safeP,
+          quantity: 1,
+          panelThicknessMm: E,
+          topStyle: 'plafond',
+          shelfCount: mod.cols[0]?.shelves ?? 0,
+          dividerCount: 0,
+          withoutBack: backType === 'none',
+          backType,
+          backMount,
+          hasSlidingDoors: doorMode === 'coulissante',
+          moduleCount: 1,
+          caissonShape: 'angle_l',
+          secondWidthMm: l2,
+          cornerOrientation,
+          cornerShelfMode,
+          wing1ShelfCount,
+          wing2ShelfCount,
+        });
+        if (!isNicheAssembly && hasPlinthe100) {
+          cornerPieces.push(
+            {
+              id: `${prefix}_angle_plinthe_1`,
+              sourceType: 'caisson',
+              sourceLabel: effectiveLabel,
+              partName: 'Plinthe 100mm Coin L — Aile 1',
+              materialName: selectedMaterialLabel,
+              lengthMm: Math.max(100, l1 - safeP),
+              widthMm: 100,
+              quantity: 1,
+              chantLong: 1,
+              chantLarge: 0,
+            },
+            {
+              id: `${prefix}_angle_plinthe_2`,
+              sourceType: 'caisson',
+              sourceLabel: effectiveLabel,
+              partName: 'Plinthe 100mm Coin L — Aile 2',
+              materialName: selectedMaterialLabel,
+              lengthMm: Math.max(100, l2 - safeP),
+              widthMm: 100,
+              quantity: 1,
+              chantLong: 1,
+              chantLarge: 0,
+            }
+          );
+        }
+        return cornerPieces;
+      }
       const modPieces: DebitagePiece[] = [];
       const modTag =
         effectiveModuleCount > 1 ? `Caisson ${mod.index + 1}/${effectiveModuleCount}` : '';
@@ -782,6 +1039,21 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
         });
       }
 
+      if (!isNicheAssembly && hasPlinthe100) {
+        modPieces.push({
+          id: `${modPrefix}_plinthe_100`,
+          sourceType: 'caisson',
+          sourceLabel: modLabel,
+          partName: `Plinthe 100mm (${modTag ? `${modTag} · ` : ''}façade)`,
+          materialName: selectedMaterialLabel,
+          lengthMm: mod.modW,
+          widthMm: 100,
+          quantity: 1,
+          chantLong: 1,
+          chantLarge: 0,
+        });
+      }
+
       return modPieces;
     });
 
@@ -853,6 +1125,7 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
     moduleSpecs,
     selectedMaterialLabel,
     selectedDoorMaterialLabel,
+    safeL,
     safeH,
     safeP,
     E,
@@ -863,6 +1136,13 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
     doorMode,
     doorSpec,
     hingeType,
+    isCornerL,
+    cornerWing2Mm,
+    cornerOrientation,
+    cornerShelfMode,
+    wing1ShelfCount,
+    wing2ShelfCount,
+    hasPlinthe100,
   ]);
 
   const effectiveSettings = useMemo(
@@ -901,8 +1181,12 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
 
     return {
       title: effectiveLabel,
-      workTypeLabel: PRESET_DEFAULTS[configType].labelFr,
-      dimensionsText: `H ${safeH} × L ${safeL} × P ${safeP} mm · Ep. ${E}mm`,
+      workTypeLabel: isCornerL
+        ? `${PRESET_DEFAULTS[configType].labelFr} — Coin L (${cornerOrientation === 'left' ? 'Gauche' : 'Droite'})`
+        : PRESET_DEFAULTS[configType].labelFr,
+      dimensionsText: isCornerL
+        ? `H ${safeH} × L1 ${safeL} × L2 ${cornerWing2Mm} × P ${safeP} mm · Ep. ${E}mm`
+        : `H ${safeH} × L ${safeL} × P ${safeP} mm · Ep. ${E}mm`,
       finishText,
       hardwareText: hwParts.join(' · '),
       workshopName: tariffs.workshopName?.trim() || 'ATELIER SUR MESURE',
@@ -962,40 +1246,93 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
         sourceLabel: modLabel,
       }));
 
+      const preservedCategory =
+        editingItem && mapCategoryToWorkType(editingItem.caisson.category, configType) === configType
+          ? editingItem.caisson.category
+          : rules.defaultCategory;
+
+      const colLayouts = mod.cols.map((c) => ({
+        shelves: c.shelves,
+        drawers: c.drawers,
+        rails: c.rails,
+        ...(c.shelfClearancesMm && c.shelfClearancesMm.length > 0
+          ? { shelfClearancesMm: [...c.shelfClearancesMm] }
+          : {}),
+      }));
+      const primaryClearances = colLayouts[0]?.shelfClearancesMm;
+      const totalModShelves = isCornerL
+        ? cornerShelfMode === 'per_wing'
+          ? wing1ShelfCount + wing2ShelfCount
+          : colLayouts[0]?.shelves ?? 0
+        : mod.totalShelves;
+
       caissons.push({
         id: caissonId,
         label: modLabel,
-        category: rules.defaultCategory,
+        category: preservedCategory,
         materialId,
         widthCm: Math.round((mod.modW / 10) * 10) / 10,
         heightCm: Math.round((safeH / 10) * 10) / 10,
         depthCm: Math.round((safeP / 10) * 10) / 10,
-        quantity: 1,
-        pricingMode: 'm2',
-        unitPriceOverride: null,
+        quantity: editingItem?.caisson.quantity ?? 1,
+        pricingMode: editingItem?.caisson.pricingMode ?? 'm2',
+        unitPriceOverride: editingItem ? editingItem.caisson.unitPriceOverride : null,
         withoutBack: backType === 'none',
         backType,
         backMount,
+        topStyle: isCornerL ? 'plafond' : editingItem?.caisson.topStyle,
         hasSlidingDoors: doorMode === 'coulissante',
         moduleCount: 1,
-        dividerCount: mod.dividersCount,
-        shelfCount: mod.totalShelves,
+        caissonShape: isCornerL ? 'angle_l' : 'standard',
+        ...(isCornerL
+          ? {
+              secondWidthCm: Math.round((Math.max(400, cornerWing2Mm) / 10) * 10) / 10,
+              cornerOrientation,
+              cornerShelfMode,
+              wing1ShelfCount,
+              wing2ShelfCount,
+              wing1ShelfClearancesMm,
+              wing2ShelfClearancesMm,
+            }
+          : {}),
+        dividerCount: isCornerL ? 0 : mod.dividersCount,
+        shelfCount: totalModShelves,
+        shelfClearancesMm: primaryClearances,
+        columnLayouts: colLayouts,
+        hasPlinthe100: !isNicheAssembly && hasPlinthe100,
+        plintheHeightMm: !isNicheAssembly && hasPlinthe100 ? 100 : 0,
       });
 
       overrides[caissonId] = {
-        included: true,
+        included: editingItem?.override ? editingItem.override.included : true,
         heightMm: safeH,
         widthMm: mod.modW,
         depthMm: safeP,
-        quantity: 1,
-        topStyle: 'plafond',
-        dividerCount: mod.dividersCount,
-        shelfCount: mod.totalShelves,
+        quantity: editingItem?.override?.quantity ?? editingItem?.caisson.quantity ?? 1,
+        topStyle: isCornerL ? 'plafond' : (editingItem?.override?.topStyle ?? 'plafond'),
+        dividerCount: isCornerL ? 0 : mod.dividersCount,
+        shelfCount: totalModShelves,
+        shelfClearancesMm: primaryClearances,
+        columnLayouts: colLayouts,
         withoutBack: backType === 'none',
         backType,
         backMount,
         hasSlidingDoors: doorMode === 'coulissante',
         moduleCount: 1,
+        caissonShape: isCornerL ? 'angle_l' : 'standard',
+        ...(isCornerL
+          ? {
+              secondWidthMm: Math.max(400, cornerWing2Mm),
+              cornerOrientation,
+              cornerShelfMode,
+              wing1ShelfCount,
+              wing2ShelfCount,
+              wing1ShelfClearancesMm,
+              wing2ShelfClearancesMm,
+            }
+          : {}),
+        hasPlinthe100: !isNicheAssembly && hasPlinthe100,
+        plintheHeightMm: !isNicheAssembly && hasPlinthe100 ? 100 : 0,
         customPieces: modPieces,
       };
     });
@@ -1019,7 +1356,7 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
         id: doorId,
         code: doorSpec.mount === 'encastree' ? 'ENCASTREE' : 'BATTANTE',
         label: `Portes ${mountTxt} (${doorSpec.count} vantaux · ${openTxt} · jeu ${doorSpec.gapMm}mm) — ${effectiveLabel}`,
-        materialId: doorMaterialId,
+        materialId: effectiveDoorMaterialId,
         widthCm: Math.round((doorSpec.doorW / 10) * 10) / 10,
         heightCm: Math.round((doorSpec.doorH / 10) * 10) / 10,
         quantity: doorSpec.count,
@@ -1028,12 +1365,16 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
         pricingMode: 'm2',
         unitPriceM2Override: null,
         unitPriceOverride: null,
+        doorSheetMode,
+        linkedCaissonId: caissons[0]?.id,
       });
       doorOverrides[doorId] = {
         included: true,
         widthMm: doorSpec.doorW,
         heightMm: doorSpec.doorH,
         quantity: doorSpec.count,
+        doorSheetMode,
+        linkedCaissonId: caissons[0]?.id,
       };
     } else if (doorSpec.mode === 'coulissante') {
       const doorId = `d_cfg2d_${stamp}`;
@@ -1041,7 +1382,7 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
         id: doorId,
         code: 'COULISSANTE',
         label: `Portes coulissantes (${doorSpec.count} vantaux · chev. ${doorSpec.overlapMm}mm) — ${effectiveLabel}`,
-        materialId: doorMaterialId,
+        materialId: effectiveDoorMaterialId,
         widthCm: Math.round((doorSpec.doorW / 10) * 10) / 10,
         heightCm: Math.round((doorSpec.doorH / 10) * 10) / 10,
         quantity: doorSpec.count,
@@ -1050,12 +1391,16 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
         pricingMode: 'm2',
         unitPriceM2Override: null,
         unitPriceOverride: null,
+        doorSheetMode,
+        linkedCaissonId: caissons[0]?.id,
       });
       doorOverrides[doorId] = {
         included: true,
         widthMm: doorSpec.doorW,
         heightMm: doorSpec.doorH,
         quantity: doorSpec.count,
+        doorSheetMode,
+        linkedCaissonId: caissons[0]?.id,
       };
       blauerLines.push({
         id: `bl_rail_cfg2d_${stamp}`,
@@ -1071,6 +1416,7 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
 
     onSendToQuoteAndDebitage({
       workType: configType,
+      editingCaissonId: editingItem?.caisson.id,
       caissons,
       overrides,
       doors,
@@ -1141,8 +1487,8 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                 <div className="text-xs font-semibold text-[#1C1B18]">
                   {t('1. Type d’ouvrage', '1. نوع التصميم')}
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['niche', 'dressing', 'placard'] as ConfiguratorWorkType[]).map(
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(['niche', 'placard', 'dressing', 'cuisine'] as ConfiguratorWorkType[]).map(
                     (wt) => {
                       const p = PRESET_DEFAULTS[wt];
                       const active = configType === wt;
@@ -1151,7 +1497,7 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                           key={wt}
                           type="button"
                           onClick={() => handleSelectType(wt)}
-                          className={`px-2.5 py-2 text-xs font-semibold rounded-lg border transition-colors text-center ${
+                          className={`px-2 py-2 text-xs font-semibold rounded-lg border transition-colors text-center ${
                             active
                               ? 'bg-[#141311] text-[#D4AF37] border-[#D4AF37]'
                               : 'bg-[#FAF9F6] text-[#57534A] border-[#DCD9D0] hover:border-[#9A6B32]'
@@ -1200,13 +1546,120 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
 
               {/* Dimensions L, H, P, E (mm) & Back Type */}
               <div className="bg-white border border-[#DCD9D0] rounded-xl p-4 space-y-3">
-                <div className="text-xs font-semibold text-[#1C1B18]">
-                  {t('2. Dimensions exactes (mm)', '2. المقاسات بالملليمتر (mm)')}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-[#1C1B18]">
+                    {t('2. Dimensions exactes (mm)', '2. المقاسات بالملليمتر (mm)')}
+                  </div>
+                  {(configType === 'dressing' || configType === 'placard') && (
+                    <div className="inline-flex rounded-md border border-[#DCD9D0] overflow-hidden text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setCaissonShape('standard')}
+                        className={`px-2.5 py-1 transition-colors ${
+                          !isCornerL
+                            ? 'bg-[#141311] text-[#D4AF37]'
+                            : 'bg-[#FAF9F6] text-[#57534A] hover:text-[#141311]'
+                        }`}
+                      >
+                        {t('Standard (Droit)', 'مستقيم')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCaissonShape('angle_l');
+                          if (cornerWing2Mm < 400) setCornerWing2Mm(safeL);
+                        }}
+                        className={`px-2.5 py-1 transition-colors ${
+                          isCornerL
+                            ? 'bg-[#141311] text-[#D4AF37]'
+                            : 'bg-[#FAF9F6] text-[#57534A] hover:text-[#141311]'
+                        }`}
+                      >
+                        {t('Coin L (Angle 90°)', 'زاوية L (90°)')}
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+
+                {isCornerL && (
+                  <div className="bg-[#FAF6EC] border border-[#D4AF37]/60 rounded-lg p-2.5 space-y-2 text-[11px]">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-semibold text-[#6E5322]">
+                        {t(
+                          'Coin L : 2 panneaux pleins en L (Fond bas + Plafond, sans traverse)',
+                          'زاوية L: لوحين كاملين على شكل L (قاعدة + سقف بدون عارضة)'
+                        )}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <div className="text-[10px] text-[#57534A] mb-1">
+                          {t('Orientation de l’angle :', 'اتجاه الزاوية :')}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              ['left', t('Gauche', 'يسار')],
+                              ['right', t('Droite', 'يمين')],
+                            ] as [CornerOrientation, string][]
+                          ).map(([oKey, oLabel]) => (
+                            <button
+                              key={oKey}
+                              type="button"
+                              onClick={() => setCornerOrientation(oKey)}
+                              className={`px-2 py-1 rounded border font-semibold ${
+                                cornerOrientation === oKey
+                                  ? 'bg-[#141311] text-[#D4AF37] border-[#D4AF37]'
+                                  : 'bg-white text-[#57534A] border-[#DCD9D0]'
+                              }`}
+                            >
+                              {oLabel}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-[#57534A] mb-1">
+                          {t('Étagères Coin L :', 'نوع الرفوف في الزاوية :')}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              ['l_shape', t('En L', 'على شكل L')],
+                              ['per_wing', t('Droites / aile', 'مستقيمة / جناح')],
+                            ] as [CornerShelfMode, string][]
+                          ).map(([mKey, mLabel]) => (
+                            <button
+                              key={mKey}
+                              type="button"
+                              onClick={() => setCornerShelfMode(mKey)}
+                              className={`px-2 py-1 rounded border font-semibold ${
+                                cornerShelfMode === mKey
+                                  ? 'bg-[#141311] text-[#D4AF37] border-[#D4AF37]'
+                                  : 'bg-white text-[#57534A] border-[#DCD9D0]'
+                              }`}
+                            >
+                              {mLabel}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  className={`grid gap-2.5 ${
+                    isCornerL
+                      ? 'grid-cols-2 sm:grid-cols-5'
+                      : 'grid-cols-2 sm:grid-cols-4'
+                  }`}
+                >
                   <div>
                     <label className="block text-[11px] text-[#57534A] mb-1">
-                      {t('Largeur L', 'العرض L')}
+                      {isCornerL
+                        ? t('Aile 1 (L1)', 'الجناح 1 (L1)')
+                        : t('Largeur L', 'العرض L')}
                     </label>
                     <NumericInput
                       min={200}
@@ -1217,6 +1670,21 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                       className="w-full px-2.5 py-1.5 text-sm font-mono font-semibold tabular-nums bg-[#FAF9F6] border border-[#DCD9D0] rounded-md"
                     />
                   </div>
+                  {isCornerL && (
+                    <div>
+                      <label className="block text-[11px] text-[#57534A] mb-1">
+                        {t('Aile 2 (L2)', 'الجناح 2 (L2)')}
+                      </label>
+                      <NumericInput
+                        min={400}
+                        minOnBlur={400}
+                        fallbackOnBlur={1200}
+                        value={cornerWing2Mm}
+                        onChange={setCornerWing2Mm}
+                        className="w-full px-2.5 py-1.5 text-sm font-mono font-semibold tabular-nums bg-[#FAF9F6] border border-[#DCD9D0] rounded-md"
+                      />
+                    </div>
+                  )}
                   <div>
                     <label className="block text-[11px] text-[#57534A] mb-1">
                       {t('Hauteur H', 'الارتفاع H')}
@@ -1297,8 +1765,8 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                   </div>
                 )}
 
-                {/* Division automatique en caissons indépendants (grands Dressings / Placards) */}
-                {!isNicheAssembly && (
+                {/* Division automatique en caissons indépendants (grands Dressings / Placards droits) */}
+                {!isNicheAssembly && !isCornerL && (
                   <div className="pt-2 border-t border-[#EFECE5] space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-medium text-[#57534A]">
@@ -1460,6 +1928,23 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                       );
                     })()}
                   </div>
+
+                  {!isNicheAssembly && (
+                    <label className="mt-2 flex items-center justify-between gap-2 bg-[#FAF9F6] border border-[#DCD9D0] rounded-md px-2.5 py-1.5 cursor-pointer">
+                      <span className="text-[11px] font-semibold text-[#1C1B18]">
+                        {t(
+                          'Plinthe 100mm (socle en retrait)',
+                          'بلامطة 100مم (قاعدة سفلية)'
+                        )}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={hasPlinthe100}
+                        onChange={(e) => setHasPlinthe100(e.target.checked)}
+                        className="w-4 h-4 accent-[#9A6B32] rounded cursor-pointer"
+                      />
+                    </label>
+                  )}
                 </div>
               </div>
 
@@ -1502,18 +1987,65 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
 
                 {doorMode !== 'none' && (
                   <div className="space-y-2.5 pt-1 border-t border-[#EFECE5]">
+                    {/* Door Cutting-Sheet Pool Selector */}
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-[#57534A]">
+                        {t('Feuille de coupe des portes :', 'لوح تقطيع الأبواب :')}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const hg = findHighGlossMaterial(tariffs);
+                            setDoorSheetMode('high_gloss');
+                            setDoorMaterialId(hg.id);
+                          }}
+                          className={`px-2 py-1.5 text-[11px] font-semibold rounded-md border text-center transition-colors ${
+                            doorSheetMode === 'high_gloss'
+                              ? 'bg-[#141311] text-[#D4AF37] border-[#D4AF37]'
+                              : 'bg-[#FAF9F6] text-[#57534A] border-[#DCD9D0] hover:border-[#9A6B32]'
+                          }`}
+                        >
+                          {t('High Gloss (feuille dédiée)', 'High Gloss (لوح خاص)')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDoorSheetMode('same_as_caisson');
+                            setDoorMaterialId(materialId);
+                          }}
+                          className={`px-2 py-1.5 text-[11px] font-semibold rounded-md border text-center transition-colors ${
+                            doorSheetMode === 'same_as_caisson'
+                              ? 'bg-[#141311] text-[#D4AF37] border-[#D4AF37]'
+                              : 'bg-[#FAF9F6] text-[#57534A] border-[#DCD9D0] hover:border-[#9A6B32]'
+                          }`}
+                        >
+                          {t(
+                            'Même panneau que le caisson / Niche',
+                            'نفس لوح الصندوق / النيش'
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
                     <div>
                       <label className="block text-[11px] text-[#57534A] mb-1">
                         {t('Matériau / Couleur des portes', 'مادة / لون الأبواب')}
                       </label>
                       <select
-                        value={doorMaterialId}
-                        onChange={(e) => setDoorMaterialId(e.target.value)}
+                        value={effectiveDoorMaterialId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setDoorMaterialId(nextId);
+                          setDoorSheetMode(
+                            nextId === materialId ? 'same_as_caisson' : 'high_gloss'
+                          );
+                        }}
                         className="w-full px-2.5 py-1.5 text-xs bg-[#FAF9F6] border border-[#DCD9D0] rounded-md"
                       >
                         {tariffs.materials.map((m) => (
                           <option key={m.id} value={m.id}>
-                            {m.label} ({m.pricePerM2} DH/m²)
+                            {isAdmin ? `${m.label} (${m.pricePerM2} DH/m²)` : m.label}
                           </option>
                         ))}
                       </select>
@@ -1753,19 +2285,21 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                             />
                           </div>
 
-                          <div>
-                            <label className="block text-[11px] text-[#57534A] mb-1">
-                              {t('Prix Kit Rails (DH)', 'ثمن سكة الانزلاق')}
-                            </label>
-                            <NumericInput
-                              min={0}
-                              minOnBlur={0}
-                              fallbackOnBlur={0}
-                              value={slidingRailPriceMad}
-                              onChange={setSlidingRailPriceMad}
-                              className="w-full px-2 py-1 text-xs font-mono font-semibold bg-[#FAF9F6] border border-[#DCD9D0] rounded-md"
-                            />
-                          </div>
+                          {isAdmin && (
+                            <div>
+                              <label className="block text-[11px] text-[#57534A] mb-1">
+                                {t('Prix Kit Rails (DH)', 'ثمن سكة الانزلاق')}
+                              </label>
+                              <NumericInput
+                                min={0}
+                                minOnBlur={0}
+                                fallbackOnBlur={0}
+                                value={slidingRailPriceMad}
+                                onChange={setSlidingRailPriceMad}
+                                className="w-full px-2 py-1 text-xs font-mono font-semibold bg-[#FAF9F6] border border-[#DCD9D0] rounded-md"
+                              />
+                            </div>
+                          )}
                         </div>
 
                         <div className="bg-[#FAF9F6] border border-[#E5E3DD] rounded-md px-2.5 py-1.5 text-[11px] flex items-center justify-between">
@@ -1796,164 +2330,257 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                     {t('4. Colonnes & Aménagement intérieur', '4. الأعمدة والتقسيم الداخلي')}
                   </span>
 
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-[#57534A]">
-                      {t('Colonnes :', 'الأعمدة:')}
+                  {isCornerL ? (
+                    <span className="text-[11px] font-mono font-semibold text-[#9A6B32]">
+                      {cornerShelfMode === 'per_wing'
+                        ? t('Coin L · 2 ailes indépendantes', 'زاوية L · جناحين')
+                        : t('Coin L · Étagères en L', 'زاوية L · رفوف L')}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => handleColumnCountDelta(-1)}
-                      disabled={colsCount <= effectiveModuleCount}
-                      className="w-7 h-7 rounded-md border border-[#DCD9D0] bg-[#FAF9F6] hover:bg-[#EFECE5] disabled:opacity-40 flex items-center justify-center"
-                      aria-label={t('Retirer une colonne', 'حذف عمود')}
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="font-mono text-sm font-bold w-5 text-center">
-                      {colsCount}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleColumnCountDelta(1)}
-                      disabled={colsCount >= 6}
-                      className="w-7 h-7 rounded-md border border-[#141311] bg-[#141311] text-[#D4AF37] hover:bg-[#2A2823] disabled:opacity-40 flex items-center justify-center"
-                      aria-label={t('Ajouter une colonne', 'إضافة عمود')}
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5 max-h-60 overflow-y-auto pe-1">
-                  {columns.map((col, idx) => {
-                    const bayW = bayWidthsMm[idx] ?? 0;
-                    const ownerMod = moduleSpecs.find((m) => m.colIndices.includes(idx));
-                    return (
-                      <div
-                        key={idx}
-                        className="p-2.5 rounded-lg border border-[#E5E3DD] bg-[#FAF9F6] space-y-2"
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-[#57534A]">
+                        {t('Colonnes :', 'الأعمدة:')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleColumnCountDelta(-1)}
+                        disabled={colsCount <= effectiveModuleCount}
+                        className="w-7 h-7 rounded-md border border-[#DCD9D0] bg-[#FAF9F6] hover:bg-[#EFECE5] disabled:opacity-40 flex items-center justify-center"
+                        aria-label={t('Retirer une colonne', 'حذف عمود')}
                       >
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-[#1C1B18]">
-                            {t(`Colonne ${idx + 1}`, `العمود ${idx + 1}`)}
-                            {effectiveModuleCount > 1 && ownerMod ? (
-                              <span className="ms-1.5 text-[10px] font-normal text-[#9A6B32]">
-                                (Caisson {ownerMod.index + 1})
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="font-mono text-[11px] text-[#9A6B32]" dir="ltr">
-                            L int = {bayW} mm
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-3 gap-2 text-[11px]">
-                          {/* Shelves */}
-                          <div className="bg-white border border-[#E5E3DD] rounded-md p-1.5 flex flex-col items-center gap-1">
-                            <span className="text-[#57534A]">
-                              {t('Étagères', 'رفوف')}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateColumn(idx, {
-                                    shelves: Math.max(0, col.shelves - 1),
-                                  })
-                                }
-                                className="w-6 h-6 rounded border border-[#DCD9D0] flex items-center justify-center hover:bg-[#F4F2EC]"
-                              >
-                                <Minus className="w-3 h-3" />
-                              </button>
-                              <span className="font-mono font-bold w-4 text-center">
-                                {col.shelves}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateColumn(idx, {
-                                    shelves: Math.min(12, col.shelves + 1),
-                                  })
-                                }
-                                className="w-6 h-6 rounded border border-[#DCD9D0] bg-[#141311] text-[#D4AF37] flex items-center justify-center"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Drawers */}
-                          <div className="bg-white border border-[#E5E3DD] rounded-md p-1.5 flex flex-col items-center gap-1">
-                            <span className="text-[#57534A]">
-                              {t('Tiroirs', 'أدراج')}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateColumn(idx, {
-                                    drawers: Math.max(0, col.drawers - 1),
-                                  })
-                                }
-                                className="w-6 h-6 rounded border border-[#DCD9D0] flex items-center justify-center hover:bg-[#F4F2EC]"
-                              >
-                                <Minus className="w-3 h-3" />
-                              </button>
-                              <span className="font-mono font-bold w-4 text-center">
-                                {col.drawers}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateColumn(idx, {
-                                    drawers: Math.min(6, col.drawers + 1),
-                                  })
-                                }
-                                className="w-6 h-6 rounded border border-[#DCD9D0] bg-[#141311] text-[#D4AF37] flex items-center justify-center"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Rails */}
-                          <div className="bg-white border border-[#E5E3DD] rounded-md p-1.5 flex flex-col items-center gap-1">
-                            <span className="text-[#57534A]">
-                              {t('Tringles', 'علاّقات')}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateColumn(idx, {
-                                    rails: Math.max(0, col.rails - 1),
-                                  })
-                                }
-                                className="w-6 h-6 rounded border border-[#DCD9D0] flex items-center justify-center hover:bg-[#F4F2EC]"
-                              >
-                                <Minus className="w-3 h-3" />
-                              </button>
-                              <span className="font-mono font-bold w-4 text-center">
-                                {col.rails}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateColumn(idx, {
-                                    rails: Math.min(2, col.rails + 1),
-                                  })
-                                }
-                                className="w-6 h-6 rounded border border-[#DCD9D0] bg-[#141311] text-[#D4AF37] flex items-center justify-center"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="font-mono text-sm font-bold w-5 text-center">
+                        {colsCount}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleColumnCountDelta(1)}
+                        disabled={colsCount >= 6}
+                        className="w-7 h-7 rounded-md border border-[#141311] bg-[#141311] text-[#D4AF37] hover:bg-[#2A2823] disabled:opacity-40 flex items-center justify-center"
+                        aria-label={t('Ajouter une colonne', 'إضافة عمود')}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
+
+                {isCornerL ? (
+                  cornerShelfMode === 'per_wing' ? (
+                    <div className="space-y-3">
+                      <div className="p-2.5 rounded-lg border border-[#E5E3DD] bg-[#FAF9F6]">
+                        <ShelfHeightsEditor
+                          title={t(
+                            `Aile 1 (L1 = ${safeL}mm · droite ${Math.max(80, safeL - safeP - E)}mm)`,
+                            `الجناح 1 (${safeL} مم)`
+                          )}
+                          upperHeightMm={innerH}
+                          thicknessMm={E}
+                          shelfCount={wing1ShelfCount}
+                          shelfClearancesMm={wing1ShelfClearancesMm}
+                          plintheHeightMm={!isNicheAssembly && hasPlinthe100 ? 100 : 0}
+                          onChange={(nextCount, nextClear) => {
+                            setWing1ShelfCount(nextCount);
+                            setWing1ShelfClearancesMm(nextClear);
+                          }}
+                        />
+                      </div>
+                      <div className="p-2.5 rounded-lg border border-[#E5E3DD] bg-[#FAF9F6]">
+                        <ShelfHeightsEditor
+                          title={t(
+                            `Aile 2 (L2 = ${cornerWing2Mm}mm · droite ${Math.max(80, cornerWing2Mm - safeP - E)}mm)`,
+                            `الجناح 2 (${cornerWing2Mm} مم)`
+                          )}
+                          upperHeightMm={innerH}
+                          thicknessMm={E}
+                          shelfCount={wing2ShelfCount}
+                          shelfClearancesMm={wing2ShelfClearancesMm}
+                          plintheHeightMm={!isNicheAssembly && hasPlinthe100 ? 100 : 0}
+                          onChange={(nextCount, nextClear) => {
+                            setWing2ShelfCount(nextCount);
+                            setWing2ShelfClearancesMm(nextClear);
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-2.5 rounded-lg border border-[#E5E3DD] bg-[#FAF9F6]">
+                      <ShelfHeightsEditor
+                        title={t(
+                          `Étagères en L (${safeL}×${cornerWing2Mm} · P=${safeP}mm)`,
+                          `رفوف على شكل L (${safeL}×${cornerWing2Mm} مم)`
+                        )}
+                        upperHeightMm={innerH}
+                        thicknessMm={E}
+                        shelfCount={columns[0]?.shelves ?? 0}
+                        shelfClearancesMm={columns[0]?.shelfClearancesMm}
+                        plintheHeightMm={!isNicheAssembly && hasPlinthe100 ? 100 : 0}
+                        onChange={(nextCount, nextClear) =>
+                          updateColumn(0, {
+                            shelves: nextCount,
+                            shelfClearancesMm: nextClear,
+                          })
+                        }
+                      />
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-2.5 max-h-[420px] overflow-y-auto pe-1">
+                    {columns.map((col, idx) => {
+                      const bayW = bayWidthsMm[idx] ?? 0;
+                      const ownerMod = moduleSpecs.find((m) => m.colIndices.includes(idx));
+                      const drawerZoneH =
+                        col.drawers > 0
+                          ? Math.min(Math.round(innerH * 0.55), col.drawers * 200)
+                          : 0;
+                      const colUpperH = Math.max(40, innerH - drawerZoneH);
+                      return (
+                        <div
+                          key={idx}
+                          className="p-2.5 rounded-lg border border-[#E5E3DD] bg-[#FAF9F6] space-y-2"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-[#1C1B18]">
+                              {t(`Colonne ${idx + 1}`, `العمود ${idx + 1}`)}
+                              {effectiveModuleCount > 1 && ownerMod ? (
+                                <span className="ms-1.5 text-[10px] font-normal text-[#9A6B32]">
+                                  (Caisson {ownerMod.index + 1})
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="font-mono text-[11px] text-[#9A6B32]" dir="ltr">
+                              L int = {bayW} mm
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 text-[11px]">
+                            {/* Shelves */}
+                            <div className="bg-white border border-[#E5E3DD] rounded-md p-1.5 flex flex-col items-center gap-1">
+                              <span className="text-[#57534A]">
+                                {t('Étagères', 'رفوف')}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateColumn(idx, {
+                                      shelves: Math.max(0, col.shelves - 1),
+                                      shelfClearancesMm:
+                                        col.shelfClearancesMm && col.shelves > 1
+                                          ? col.shelfClearancesMm.slice(0, col.shelves - 1)
+                                          : undefined,
+                                    })
+                                  }
+                                  className="w-6 h-6 rounded border border-[#DCD9D0] flex items-center justify-center hover:bg-[#F4F2EC]"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="font-mono font-bold w-4 text-center">
+                                  {col.shelves}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateColumn(idx, {
+                                      shelves: Math.min(12, col.shelves + 1),
+                                    })
+                                  }
+                                  className="w-6 h-6 rounded border border-[#DCD9D0] bg-[#141311] text-[#D4AF37] flex items-center justify-center"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Drawers */}
+                            <div className="bg-white border border-[#E5E3DD] rounded-md p-1.5 flex flex-col items-center gap-1">
+                              <span className="text-[#57534A]">
+                                {t('Tiroirs', 'أدراج')}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateColumn(idx, {
+                                      drawers: Math.max(0, col.drawers - 1),
+                                    })
+                                  }
+                                  className="w-6 h-6 rounded border border-[#DCD9D0] flex items-center justify-center hover:bg-[#F4F2EC]"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="font-mono font-bold w-4 text-center">
+                                  {col.drawers}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateColumn(idx, {
+                                      drawers: Math.min(6, col.drawers + 1),
+                                    })
+                                  }
+                                  className="w-6 h-6 rounded border border-[#DCD9D0] bg-[#141311] text-[#D4AF37] flex items-center justify-center"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Rails */}
+                            <div className="bg-white border border-[#E5E3DD] rounded-md p-1.5 flex flex-col items-center gap-1">
+                              <span className="text-[#57534A]">
+                                {t('Tringles', 'علاّقات')}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateColumn(idx, {
+                                      rails: Math.max(0, col.rails - 1),
+                                    })
+                                  }
+                                  className="w-6 h-6 rounded border border-[#DCD9D0] flex items-center justify-center hover:bg-[#F4F2EC]"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                                <span className="font-mono font-bold w-4 text-center">
+                                  {col.rails}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateColumn(idx, {
+                                      rails: Math.min(2, col.rails + 1),
+                                    })
+                                  }
+                                  className="w-6 h-6 rounded border border-[#DCD9D0] bg-[#141311] text-[#D4AF37] flex items-center justify-center"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Exact per-shelf height controls (20/25/30/40cm presets + mm/cm + equal spacing) */}
+                          <ShelfHeightsEditor
+                            upperHeightMm={colUpperH}
+                            thicknessMm={E}
+                            shelfCount={col.shelves}
+                            shelfClearancesMm={col.shelfClearancesMm}
+                            plintheHeightMm={!isNicheAssembly && hasPlinthe100 ? 100 : 0}
+                            onChange={(nextCount, nextClear) =>
+                              updateColumn(idx, {
+                                shelves: nextCount,
+                                shelfClearancesMm: nextClear,
+                              })
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1996,7 +2623,7 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#24221E] text-[#E6C58D] border border-[#D4AF37]/50 hover:bg-[#2F2C26] transition-colors"
                     >
                       <Camera className="w-3.5 h-3.5" />
-                      <span>{'📸 صورة 3D / Exporter Image'}</span>
+                      <span>{t('Capturer 3D (PNG)', 'التقاط صورة 3D (PNG)')}</span>
                     </button>
                   </div>
 
@@ -2036,6 +2663,15 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                         caissonFinish={caissonFinish}
                         doorFinish={doorFinish}
                         allOpen={allOpen3D}
+                        plintheHeightMm={!isNicheAssembly && hasPlinthe100 ? 100 : 0}
+                        caissonShape={isCornerL ? 'angle_l' : 'standard'}
+                        secondWidthMm={cornerWing2Mm}
+                        cornerOrientation={cornerOrientation}
+                        cornerShelfMode={cornerShelfMode}
+                        wing1ShelfCount={wing1ShelfCount}
+                        wing2ShelfCount={wing2ShelfCount}
+                        wing1ShelfClearancesMm={wing1ShelfClearancesMm}
+                        wing2ShelfClearancesMm={wing2ShelfClearancesMm}
                         onUserTogglePart={(anyOpen) => setAllOpen3D(anyOpen)}
                       />
                     </div>
@@ -2070,6 +2706,15 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>{t('Recentrer', 'توسيط')}</span>
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={handleExport3DImage}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold bg-[#24221E] text-[#E6C58D] border border-[#D4AF37]/60 hover:bg-[#2F2C26] transition-colors"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>{t('Capturer 3D (PNG)', 'التقاط 3D (PNG)')}</span>
+                        </button>
                       </div>
 
                       <span className="text-[10px] text-[#A8A398]">
@@ -2079,6 +2724,66 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                         )}
                       </span>
                     </div>
+                  </div>
+                ) : isCornerL ? (
+                  <div className="bg-[#0C0B0A] border border-[#2A2823] rounded-lg p-3 flex flex-col items-center justify-center gap-2" dir="ltr">
+                    {(() => {
+                      const l1 = Math.max(400, safeL);
+                      const l2 = Math.max(400, cornerWing2Mm);
+                      const maxDim = Math.max(l1, l2);
+                      const scale = 210 / maxDim;
+                      const w1 = l1 * scale;
+                      const w2 = l2 * scale;
+                      const pScaled = safeP * scale;
+                      const isLeft = cornerOrientation !== 'right';
+                      const ox = isLeft ? 70 : 350 - w1;
+                      const oy = 52;
+                      const pts = isLeft
+                        ? `${ox},${oy} ${ox + w1},${oy} ${ox + w1},${oy + pScaled} ${ox + pScaled},${oy + pScaled} ${ox + pScaled},${oy + w2} ${ox},${oy + w2}`
+                        : `${ox},${oy} ${ox + w1},${oy} ${ox + w1},${oy + w2} ${ox + w1 - pScaled},${oy + w2} ${ox + w1 - pScaled},${oy + pScaled} ${ox},${oy + pScaled}`;
+                      return (
+                        <svg viewBox="0 0 420 300" className="w-full max-h-[320px] h-auto" role="img" aria-label="Plan Coin L 2D">
+                          <polygon points={pts} fill="#1E1C18" stroke="#D4AF37" strokeWidth="2.5" />
+                          {/* Top & Bottom full panels indicator */}
+                          <text x="210" y="24" textAnchor="middle" fill="#D4AF37" fontSize="11" fontWeight="700" fontFamily="monospace">
+                            {`PLAN COIN L (${isLeft ? 'GAUCHE' : 'DROITE'}) · 2 PANNEAUX PLEINS EN L`}
+                          </text>
+                          <text x={ox + w1 / 2} y={oy - 8} textAnchor="middle" fill="#F5F3EE" fontSize="11" fontFamily="monospace" fontWeight="700">
+                            {`L1 = ${l1} mm`}
+                          </text>
+                          <text
+                            x={isLeft ? ox - 14 : ox + w1 + 14}
+                            y={oy + w2 / 2}
+                            textAnchor="middle"
+                            fill="#F5F3EE"
+                            fontSize="11"
+                            fontFamily="monospace"
+                            fontWeight="700"
+                            transform={`rotate(-90 ${isLeft ? ox - 14 : ox + w1 + 14} ${oy + w2 / 2})`}
+                          >
+                            {`L2 = ${l2} mm`}
+                          </text>
+                          <text x={ox + (isLeft ? pScaled / 2 : w1 - pScaled / 2)} y={oy + w2 + 18} textAnchor="middle" fill="#C49A5C" fontSize="10" fontFamily="monospace">
+                            {`P = ${safeP} mm`}
+                          </text>
+                          {cornerShelfMode === 'per_wing' && (
+                            <>
+                              <text x={ox + (isLeft ? pScaled + (w1 - pScaled) / 2 : (w1 - pScaled) / 2)} y={oy + pScaled / 2 + 4} textAnchor="middle" fill="#D4AF37" fontSize="10" fontFamily="monospace">
+                                {`Aile 1 : ${wing1ShelfCount} étag.`}
+                              </text>
+                              <text x={ox + (isLeft ? pScaled / 2 : w1 - pScaled / 2)} y={oy + pScaled + (w2 - pScaled) / 2 + 4} textAnchor="middle" fill="#D4AF37" fontSize="9.5" fontFamily="monospace">
+                                {`Aile 2 : ${wing2ShelfCount}`}
+                              </text>
+                            </>
+                          )}
+                          {cornerShelfMode === 'l_shape' && (
+                            <text x={ox + (isLeft ? pScaled / 2 : w1 - pScaled / 2)} y={oy + pScaled / 2 + 4} textAnchor="middle" fill="#E8E4DA" fontSize="9.5" fontFamily="monospace">
+                              {`${columns[0]?.shelves ?? 0} étag. L`}
+                            </text>
+                          )}
+                        </svg>
+                      );
+                    })()}
                   </div>
                 ) : (
                   <div className="bg-[#0C0B0A] border border-[#2A2823] rounded-lg p-3 flex items-center justify-center" dir="ltr">
@@ -2304,20 +3009,60 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
                             const shelfZoneBottom =
                               drawerZoneH > 0 ? drawerStartY : originY + E + innerH;
                             const availH = shelfZoneBottom - (originY + E);
-                            const spacing = availH / (col.shelves + 1);
-                            for (let s = 1; s <= col.shelves; s += 1) {
-                              const sy = originY + E + spacing * s - E / 2;
+                            const shLayout = computeShelfLayoutMm(
+                              Math.round(availH),
+                              col.shelves,
+                              E,
+                              col.shelfClearancesMm
+                            );
+                            let prevYBottom = shelfZoneBottom;
+                            shLayout.centersFromBottomMm.forEach((cy, sIdx) => {
+                              const clampedCy = Math.max(
+                                E / 2,
+                                Math.min(availH - E / 2, cy)
+                              );
+                              const sy = shelfZoneBottom - clampedCy - E / 2;
                               elements.push(
-                                <rect
-                                  key={`sh_${mIdx}_${localIdx}_${s}`}
-                                  x={bayX}
-                                  y={sy}
-                                  width={bayW}
-                                  height={E}
-                                  fill="#FFFFFF"
-                                  stroke="#141311"
-                                  strokeWidth={2.5}
-                                />
+                                <g key={`sh_${mIdx}_${localIdx}_${sIdx}`}>
+                                  <rect
+                                    x={bayX}
+                                    y={sy}
+                                    width={bayW}
+                                    height={E}
+                                    fill="#FFFFFF"
+                                    stroke="#141311"
+                                    strokeWidth={2.5}
+                                  />
+                                  <text
+                                    x={bayX + bayW / 2}
+                                    y={(prevYBottom + sy + E) / 2 + smallFontSize * 0.35}
+                                    textAnchor="middle"
+                                    fill="#D4AF37"
+                                    fontSize={Math.max(24, smallFontSize * 0.85)}
+                                    fontFamily="monospace"
+                                    fontWeight="700"
+                                  >
+                                    {`${shLayout.clearancesMm[sIdx]}`}
+                                  </text>
+                                </g>
+                              );
+                              prevYBottom = sy;
+                            });
+                            // Show remaining useful height at top
+                            if (shLayout.remainingTopMm !== undefined) {
+                              elements.push(
+                                <text
+                                  key={`sh_rem_${mIdx}_${localIdx}`}
+                                  x={bayX + bayW / 2}
+                                  y={(prevYBottom + originY + E) / 2 + smallFontSize * 0.35}
+                                  textAnchor="middle"
+                                  fill={shLayout.isOverflow ? '#F87171' : '#86EFAC'}
+                                  fontSize={Math.max(22, smallFontSize * 0.8)}
+                                  fontFamily="monospace"
+                                  fontWeight="700"
+                                >
+                                  {`${shLayout.remainingTopMm}`}
+                                </text>
                               );
                             }
                           }
@@ -2970,10 +3715,15 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
         {/* Footer */}
         <div className="bg-white border-t border-[#E5E3DD] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs text-[#57534A]">
-            {t(
-              'Le module configuré et toutes ses pièces exactes seront ajoutés au Calculateur et à la Fiche de Débitage.',
-              'سيتم إرسال التصميم وجميع قطعه المفصلة مباشرة إلى الحاسبة وورقة التقطيع.'
-            )}
+            {editingItem
+              ? t(
+                  'Les modifications mettront à jour cet élément, le Débitage (panneaux 18mm regroupés), les chants PVC, le Devis et le Contrat.',
+                  'سيتم تحديث هذا العنصر وحساب التقطيع والشريط والدوفي والعقد تلقائياً دون تصفير المشروع.'
+                )
+              : t(
+                  'Le module configuré et toutes ses pièces exactes seront ajoutés au Calculateur et à la Fiche de Débitage.',
+                  'سيتم إرسال التصميم وجميع قطعه المفصلة مباشرة إلى الحاسبة وورقة التقطيع.'
+                )}
           </div>
           <div className="flex items-center gap-2 ms-auto">
             <button
@@ -2989,7 +3739,9 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
               className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-[#141311] bg-[#D4AF37] hover:bg-[#E2BE48] rounded-md transition-colors shadow-xs"
             >
               <CheckCircle2 className="w-4 h-4" />
-              {'✅ إرسال للتقطيع والدوفي'}
+              {editingItem
+                ? t('Enregistrer la modification', 'حفظ التعديل')
+                : '✅ إرسال للتقطيع والدوفي'}
             </button>
           </div>
         </div>

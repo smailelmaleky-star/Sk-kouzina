@@ -31,8 +31,6 @@ export interface SubscriberCodeExportItem {
   accessCode?: string;
   expiresAt?: string | null;
   allowDebitage?: boolean;
-  allowProfitCosts?: boolean;
-  allowTarifs?: boolean;
 }
 
 interface SubscriberBackupModalProps {

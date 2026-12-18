@@ -16,8 +16,6 @@ export interface SubscriberBackupEntry {
   accentColor?: string;
   expiresAt?: string | null;
   allowDebitage?: boolean;
-  allowProfitCosts?: boolean;
-  allowTarifs?: boolean;
   createdAt?: string;
 }
 
@@ -280,10 +278,6 @@ export function validateSubscriberBackupJson(
 
     const allowDebitage =
       typeof rawItem.allowDebitage === 'boolean' ? rawItem.allowDebitage : false;
-    const allowProfitCosts =
-      typeof rawItem.allowProfitCosts === 'boolean' ? rawItem.allowProfitCosts : false;
-    const allowTarifs =
-      typeof rawItem.allowTarifs === 'boolean' ? rawItem.allowTarifs : false;
 
     if (resolvedActive !== null) {
       normalizedSubscribers.push({
@@ -295,8 +289,6 @@ export function validateSubscriberBackupJson(
         ...(resolvedColor ? { accentColor: resolvedColor } : {}),
         expiresAt: resolvedExpiresAt,
         allowDebitage,
-        allowProfitCosts,
-        allowTarifs,
         ...(resolvedCreatedAt ? { createdAt: resolvedCreatedAt } : {}),
       });
     }

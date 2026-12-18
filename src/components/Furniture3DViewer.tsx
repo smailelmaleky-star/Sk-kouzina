@@ -7,8 +7,16 @@ import React, {
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { BackMountMode } from '../types/devis';
-import { computeBackDeductionMm } from '../utils/debitage';
+import {
+  BackMountMode,
+  CaissonShape,
+  CornerOrientation,
+  CornerShelfMode,
+} from '../types/devis';
+import {
+  computeBackDeductionMm,
+  computeShelfLayoutMm,
+} from '../utils/debitage';
 import {
   FurnitureFinishPreset,
   createWoodTextures,
@@ -18,6 +26,7 @@ export interface ViewerColumnSpec {
   shelves: number;
   drawers: number;
   rails: number;
+  shelfClearancesMm?: number[];
 }
 
 export interface ViewerModuleSpec {
@@ -69,6 +78,15 @@ interface Furniture3DViewerProps {
   caissonFinish: FurnitureFinishPreset;
   doorFinish: FurnitureFinishPreset;
   allOpen: boolean;
+  plintheHeightMm?: number;
+  caissonShape?: CaissonShape;
+  secondWidthMm?: number;
+  cornerOrientation?: CornerOrientation;
+  cornerShelfMode?: CornerShelfMode;
+  wing1ShelfCount?: number;
+  wing2ShelfCount?: number;
+  wing1ShelfClearancesMm?: number[];
+  wing2ShelfClearancesMm?: number[];
   onUserTogglePart?: (anyOpen: boolean) => void;
 }
 
@@ -144,6 +162,15 @@ export const Furniture3DViewer = forwardRef<
       caissonFinish,
       doorFinish,
       allOpen,
+      plintheHeightMm = 0,
+      caissonShape = 'standard',
+      secondWidthMm = 0,
+      cornerOrientation = 'left',
+      cornerShelfMode = 'l_shape',
+      wing1ShelfCount,
+      wing2ShelfCount,
+      wing1ShelfClearancesMm,
+      wing2ShelfClearancesMm,
       onUserTogglePart,
     },
     ref
@@ -756,9 +783,334 @@ export const Furniture3DViewer = forwardRef<
       const interiorStartZ = backZ + backDed;
       const interiorCenterZ = interiorStartZ + interiorDepth / 2;
 
+      const safePlinthe =
+        !isNicheAssembly && Number.isFinite(plintheHeightMm) && plintheHeightMm > 0
+          ? Math.round(plintheHeightMm)
+          : 0;
+      furnitureGroup.position.y = safePlinthe * MM;
+
       const totalModulesW = moduleSpecs.reduce((s, m) => s + m.modW, 0) || safeL;
       const moduleGap = moduleSpecs.length > 1 ? 1.5 : 0;
       let cursorModX = -totalModulesW / 2;
+
+      // Optional recessed 100mm plinth (baffled toe-kick sitting flush on floor y=0)
+      if (safePlinthe > 0) {
+        const plinthSetback = Math.min(60, Math.round(safeP * 0.14));
+        const plinthDepth = Math.max(80, safeP - plinthSetback);
+        const plinthMat = caissonFinish.isGlass ? blackAluFrameMat : caissonSolidFallbackMat;
+        // Front toe-kick fascia
+        addBoard(
+          furnitureGroup,
+          totalModulesW,
+          safePlinthe,
+          E,
+          0,
+          -safePlinthe / 2,
+          safeP / 2 - plinthSetback - E / 2,
+          plinthMat,
+          true
+        );
+        // Back rail & side returns for realistic 3D side inspection
+        addBoard(
+          furnitureGroup,
+          totalModulesW,
+          safePlinthe,
+          E,
+          0,
+          -safePlinthe / 2,
+          -safeP / 2 + E / 2,
+          plinthMat,
+          false
+        );
+        addBoard(
+          furnitureGroup,
+          E,
+          safePlinthe,
+          plinthDepth,
+          -totalModulesW / 2 + E / 2,
+          -safePlinthe / 2,
+          -plinthSetback / 2,
+          plinthMat,
+          true
+        );
+        addBoard(
+          furnitureGroup,
+          E,
+          safePlinthe,
+          plinthDepth,
+          totalModulesW / 2 - E / 2,
+          -safePlinthe / 2,
+          -plinthSetback / 2,
+          plinthMat,
+          true
+        );
+      }
+
+      // === COIN L (ANGLE 90°) 3D ARCHITECTURE ===
+      if (caissonShape === 'angle_l') {
+        const L1 = Math.max(safeP + 200, safeL);
+        const L2 = Math.max(safeP + 200, secondWidthMm > 0 ? secondWidthMm : safeL);
+        const isLeft = cornerOrientation !== 'right';
+        const structureMat = caissonFinish.isGlass
+          ? blackAluFrameMat
+          : caissonSolidFallbackMat;
+
+        // Helper: extruded horizontal L-panel (2D shape in local X/Y, extruded along +Z then rotated X -90deg -> Y up)
+        // Outer corner at local (0, 0) in X-Z plan (back-left if isLeft, back-right if !isLeft), centered on bounding box
+        const cxOffset = -L1 / 2;
+        const czOffset = -L2 / 2;
+        const addLPanel = (
+          yCenterMm: number,
+          thicknessPanelMm: number,
+          panelL1: number,
+          panelL2: number,
+          panelP: number,
+          offsetX: number,
+          offsetZ: number,
+          mat: THREE.Material,
+          withEdgeLines = true
+        ) => {
+          const shape = new THREE.Shape();
+          // Note: after rotateX(-PI/2), shape (x, y) maps to world (x, z = -y)
+          // So to put back wall at z = -L2/2 (negative Z), shape y is +L2/2!
+          const zBack = czOffset + offsetZ;
+          const xStart = isLeft ? cxOffset + offsetX : -cxOffset - offsetX;
+          const dirX = isLeft ? 1 : -1;
+          const toShapeY = (worldZ: number) => -worldZ;
+
+          shape.moveTo(xStart, toShapeY(zBack));
+          shape.lineTo(xStart + dirX * panelL1, toShapeY(zBack));
+          shape.lineTo(xStart + dirX * panelL1, toShapeY(zBack + panelP));
+          shape.lineTo(xStart + dirX * panelP, toShapeY(zBack + panelP));
+          shape.lineTo(xStart + dirX * panelP, toShapeY(zBack + panelL2));
+          shape.lineTo(xStart, toShapeY(zBack + panelL2));
+          shape.closePath();
+
+          const geo = trackGeo(
+            new THREE.ExtrudeGeometry(shape, {
+              depth: Math.max(0.004, thicknessPanelMm * MM),
+              bevelEnabled: false,
+            })
+          );
+          geo.rotateX(-Math.PI / 2);
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.y = (yCenterMm - thicknessPanelMm / 2) * MM;
+          mesh.castShadow = !isSoftwareGl;
+          mesh.receiveShadow = !isSoftwareGl;
+          furnitureGroup.add(mesh);
+
+          if (withEdgeLines && !caissonFinish.isGlass) {
+            const edgesGeo = trackGeo(new THREE.EdgesGeometry(geo, 30));
+            const lines = new THREE.LineSegments(edgesGeo, seamEdgeMat);
+            mesh.add(lines);
+          }
+          return mesh;
+        };
+
+        // Optional recessed 100mm L-shaped plinth
+        if (safePlinthe > 0) {
+          const ps = Math.min(55, Math.round(safeP * 0.12));
+          const pMat = caissonFinish.isGlass ? blackAluFrameMat : caissonSolidFallbackMat;
+          addLPanel(-safePlinthe / 2, safePlinthe, L1 - ps, L2 - ps, safeP - ps, isLeft ? ps * 0.4 : ps * 0.4, ps * 0.4, pMat, true);
+        }
+
+        // Strict workshop rule: 2 FULL L-shaped panels (Fond bas + Plafond / Fond haut, NO traverses)
+        addLPanel(E / 2, E, L1, L2, safeP, 0, 0, structureMat);
+        addLPanel(safeH - E / 2, E, L1, L2, safeP, 0, 0, structureMat);
+
+        const xCorner = isLeft ? cxOffset : -cxOffset;
+        const dirX = isLeft ? 1 : -1;
+        const zBack = czOffset;
+
+        // Exterior upright at far end of Wing 1 (x = xCorner + dirX * (L1 - E/2))
+        addBoard(
+          furnitureGroup,
+          E,
+          innerH,
+          safeP,
+          xCorner + dirX * (L1 - E / 2),
+          safeH / 2,
+          zBack + safeP / 2,
+          structureMat
+        );
+
+        // Exterior upright at far end of Wing 2 (z = zBack + L2 - E/2)
+        addBoard(
+          furnitureGroup,
+          safeP,
+          innerH,
+          E,
+          xCorner + dirX * (safeP / 2),
+          safeH / 2,
+          zBack + L2 - E / 2,
+          structureMat
+        );
+
+        // 2 Rear corner junction uprights (100mm wide)
+        addBoard(
+          furnitureGroup,
+          100,
+          innerH,
+          E,
+          xCorner + dirX * (50 + E),
+          safeH / 2,
+          zBack + E / 2,
+          structureMat
+        );
+        addBoard(
+          furnitureGroup,
+          E,
+          innerH,
+          100,
+          xCorner + dirX * (E / 2),
+          safeH / 2,
+          zBack + 50 + E,
+          structureMat
+        );
+
+        // Optional back panels on both rear walls
+        if (backType !== 'none') {
+          const bThick =
+            backType === 'panneau_18mm' ? E : backType === 'panneau_8mm' ? 8 : 5;
+          const bMat = backType === 'hdf_5mm' ? hdfBackMat : structureMat;
+          const backH = backType === 'panneau_18mm' ? innerH : safeH - 4;
+          const b1W = backType === 'panneau_18mm' ? Math.max(80, L1 - E) : Math.max(80, L1 - 4);
+          const b2W = backType === 'panneau_18mm' ? Math.max(80, L2 - E) : Math.max(80, L2 - 4);
+          addBoard(
+            furnitureGroup,
+            b1W,
+            backH,
+            bThick,
+            xCorner + dirX * (b1W / 2),
+            safeH / 2,
+            zBack + bThick / 2,
+            bMat,
+            false
+          );
+          addBoard(
+            furnitureGroup,
+            bThick,
+            backH,
+            b2W,
+            xCorner + dirX * (bThick / 2),
+            safeH / 2,
+            zBack + b2W / 2,
+            bMat,
+            false
+          );
+        }
+
+        // Shelves in Coin L: either extruded L-shaped OR straight per wing
+        const firstCol = moduleSpecs[0]?.cols[0];
+        if (cornerShelfMode === 'per_wing') {
+          const w1Count = Math.max(0, Math.round(wing1ShelfCount ?? firstCol?.shelves ?? 0));
+          const w2Count = Math.max(0, Math.round(wing2ShelfCount ?? 0));
+          const w1Len = Math.max(60, L1 - safeP - E);
+          const w2Len = Math.max(60, L2 - safeP - E);
+
+          // Wing 1 divider separating corner from straight bay
+          addBoard(
+            furnitureGroup,
+            E,
+            innerH,
+            interiorDepth,
+            xCorner + dirX * (safeP + E / 2),
+            safeH / 2,
+            zBack + backDed + interiorDepth / 2,
+            structureMat
+          );
+          // Wing 2 divider separating corner from straight bay
+          addBoard(
+            furnitureGroup,
+            interiorDepth,
+            innerH,
+            E,
+            xCorner + dirX * (backDed + interiorDepth / 2),
+            safeH / 2,
+            zBack + safeP + E / 2,
+            structureMat
+          );
+
+          const w1Layout = computeShelfLayoutMm(innerH, w1Count, E, wing1ShelfClearancesMm);
+          w1Layout.centersFromBottomMm.forEach((cy) => {
+            const clampedY = E + Math.max(E / 2, Math.min(innerH - E / 2, cy));
+            addBoard(
+              furnitureGroup,
+              w1Len,
+              E,
+              interiorDepth,
+              xCorner + dirX * (safeP + E + w1Len / 2),
+              clampedY,
+              zBack + backDed + interiorDepth / 2,
+              caissonFinish.isGlass ? caissonMainMat : caissonSolidFallbackMat,
+              !caissonFinish.isGlass
+            );
+          });
+
+          const w2Layout = computeShelfLayoutMm(innerH, w2Count, E, wing2ShelfClearancesMm);
+          w2Layout.centersFromBottomMm.forEach((cy) => {
+            const clampedY = E + Math.max(E / 2, Math.min(innerH - E / 2, cy));
+            addBoard(
+              furnitureGroup,
+              interiorDepth,
+              E,
+              w2Len,
+              xCorner + dirX * (backDed + interiorDepth / 2),
+              clampedY,
+              zBack + safeP + E + w2Len / 2,
+              caissonFinish.isGlass ? caissonMainMat : caissonSolidFallbackMat,
+              !caissonFinish.isGlass
+            );
+          });
+        } else {
+          const lShelves = firstCol?.shelves ?? 0;
+          const lLayout = computeShelfLayoutMm(
+            innerH,
+            lShelves,
+            E,
+            firstCol?.shelfClearancesMm
+          );
+          const sL1 = Math.max(120, L1 - backDed - E);
+          const sL2 = Math.max(120, L2 - backDed - E);
+          const sP = Math.max(80, safeP - backDed);
+          lLayout.centersFromBottomMm.forEach((cy) => {
+            const clampedY = E + Math.max(E / 2, Math.min(innerH - E / 2, cy));
+            addLPanel(
+              clampedY,
+              caissonFinish.isGlass ? Math.min(10, E) : E,
+              sL1,
+              sL2,
+              sP,
+              backDed,
+              backDed,
+              caissonFinish.isGlass ? caissonMainMat : caissonSolidFallbackMat,
+              !caissonFinish.isGlass
+            );
+          });
+        }
+
+        // Contact shadow & camera framing for L-corner
+        shadowPlane.scale.set(
+          Math.max(1.5, L1 * MM * 1.4),
+          Math.max(1.5, L2 * MM * 1.4),
+          1
+        );
+        const totalH = safeH + safePlinthe;
+        const boxMax = Math.max(L1 * MM, L2 * MM, totalH * MM);
+        const targetY = totalH * MM * 0.48;
+        const dist = Math.max(2.1, boxMax * 1.55);
+        controls.target.set(0, targetY, 0);
+        camera.position.set(
+          (isLeft ? 1 : -1) * dist * 0.72,
+          targetY + dist * 0.42,
+          dist * 0.92
+        );
+        eng.initialTarget.copy(controls.target);
+        eng.initialCamPos.copy(camera.position);
+        controls.update();
+        eng.requestRender();
+        return;
+      }
 
       moduleSpecs.forEach((mod, mIdx) => {
         const modCenterX = cursorModX + mod.modW / 2;
@@ -983,11 +1335,17 @@ export const Furniture3DViewer = forwardRef<
             }
           }
 
-          // Shelves
+          // Shelves (supports exact custom shelfClearancesMm per column)
           if (col.shelves > 0) {
-            const spacing = upperH / (col.shelves + 1);
-            for (let s = 1; s <= col.shelves; s += 1) {
-              const sy = upperBottomY + spacing * s;
+            const layout = computeShelfLayoutMm(
+              upperH,
+              col.shelves,
+              E,
+              col.shelfClearancesMm
+            );
+            layout.centersFromBottomMm.forEach((cy) => {
+              const clampedCy = Math.max(E / 2, Math.min(upperH - E / 2, cy));
+              const sy = upperBottomY + clampedCy;
               if (caissonFinish.isGlass) {
                 addBoard(
                   furnitureGroup,
@@ -1012,7 +1370,7 @@ export const Furniture3DViewer = forwardRef<
                   caissonSolidFallbackMat
                 );
               }
-            }
+            });
           }
 
           bayCursorX += bayW;
@@ -1300,8 +1658,9 @@ export const Furniture3DViewer = forwardRef<
       );
 
       // Fit camera nicely when dimensions change substantially or on first build
-      const boxMax = Math.max(safeL * MM, safeH * MM, safeP * MM);
-      const targetY = (safeH * MM) * 0.5;
+      const totalH = safeH + safePlinthe;
+      const boxMax = Math.max(safeL * MM, totalH * MM, safeP * MM);
+      const targetY = (totalH * MM) * 0.5;
       const dist = Math.max(1.8, boxMax * 1.68);
       controls.target.set(0, targetY, 0);
       camera.position.set(dist * 0.52, targetY + dist * 0.28, dist * 0.96);
@@ -1322,6 +1681,15 @@ export const Furniture3DViewer = forwardRef<
       doorSpec,
       caissonFinish,
       doorFinish,
+      plintheHeightMm,
+      caissonShape,
+      secondWidthMm,
+      cornerOrientation,
+      cornerShelfMode,
+      wing1ShelfCount,
+      wing2ShelfCount,
+      wing1ShelfClearancesMm,
+      wing2ShelfClearancesMm,
     ]);
 
     // 3. Respond to global Open/Close toggle smoothly without rebuilding geometry

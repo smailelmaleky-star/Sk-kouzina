@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Box,
   Camera,
   Check,
   CheckSquare,
@@ -28,6 +29,7 @@ import {
   DebitagePiece,
   DebitageSheetSettings,
   DevisDocument,
+  DoorSheetMode,
   TariffCatalog,
   WorkType,
 } from '../types/devis';
@@ -36,6 +38,7 @@ import {
   HDF_BACK_MATERIAL,
   PANNEAU_8_BACK_MATERIAL,
   WORK_TYPE_RULES,
+  applyConfiguratorEditToDevis,
   applySketchImportToDevis,
   buildCaissonDebitageCards,
   buildCuttingLayouts,
@@ -43,11 +46,13 @@ import {
   buildDoorDebitageCards,
   computeBackDeductionMm,
   computeDebitageSummary,
+  findHighGlossMaterial,
   formatChantCode,
   getDefaultBackMountMode,
   getPieceChantMl,
   getPieceSurfaceM2,
   inferWorkTypeFromDevis,
+  resolveDoorMaterialForDebitage,
   setWorkTypeOnDevis,
 } from '../utils/debitage';
 import { useLanguage } from '../utils/i18n';
@@ -57,7 +62,11 @@ import {
 } from '../utils/whatsapp';
 import { NumericInput } from './NumericInput';
 import { SketchScannerModal } from './SketchScannerModal';
-import { Configurator2DModal, Configurator2DPayload } from './Configurator2DModal';
+import {
+  Configurator2DModal,
+  Configurator2DPayload,
+  ConfiguratorEditTarget,
+} from './Configurator2DModal';
 import { SignatureAccentBar, SignatureColorDot } from './SignatureAccent';
 
 interface DebitageViewProps {
@@ -90,6 +99,7 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
   const [syncFeedback, setSyncFeedback] = useState(false);
   const [sketchScannerOpen, setSketchScannerOpen] = useState(false);
   const [configuratorOpen, setConfiguratorOpen] = useState(false);
+  const [editingItem, setEditingItem] = useState<ConfiguratorEditTarget | null>(null);
 
   const debitageState = devis.debitage ?? createDefaultDebitageState();
   const workType: WorkType = debitageState.workType ?? inferWorkTypeFromDevis(devis);
@@ -301,6 +311,83 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
     });
   };
 
+  const handleSetDoorSheetMode = (doorId: string, mode: DoorSheetMode) => {
+    onUpdate((prev) => {
+      const current = prev.debitage ?? createDefaultDebitageState();
+      const prevMap = current.doorOverrides ?? {};
+      const existing: DebitageDoorOverride = prevMap[doorId] ?? {
+        included: true,
+      };
+      const hg = findHighGlossMaterial(tariffs);
+      const nextDoors = prev.doors.map((d) => {
+        if (d.id !== doorId) return d;
+        const resolved = resolveDoorMaterialForDebitage(
+          { ...d, doorSheetMode: mode },
+          { ...existing, doorSheetMode: mode },
+          prev,
+          tariffs
+        );
+        return {
+          ...d,
+          doorSheetMode: mode,
+          materialId: mode === 'high_gloss' ? hg.id : resolved.materialId,
+        };
+      });
+      return {
+        ...prev,
+        doors: nextDoors,
+        debitage: {
+          ...current,
+          doorOverrides: {
+            ...prevMap,
+            [doorId]: {
+              ...existing,
+              doorSheetMode: mode,
+            },
+          },
+        },
+      };
+    });
+  };
+
+  const handleSetAllDoorsSheetMode = (mode: DoorSheetMode) => {
+    onUpdate((prev) => {
+      const current = prev.debitage ?? createDefaultDebitageState();
+      const prevMap = current.doorOverrides ?? {};
+      const nextMap: Record<string, DebitageDoorOverride> = { ...prevMap };
+      const hg = findHighGlossMaterial(tariffs);
+      const nextDoors = prev.doors.map((d) => {
+        const existing: DebitageDoorOverride = prevMap[d.id] ?? {
+          included: true,
+        };
+        nextMap[d.id] = {
+          ...existing,
+          doorSheetMode: mode,
+        };
+        const resolved = resolveDoorMaterialForDebitage(
+          { ...d, doorSheetMode: mode },
+          { ...existing, doorSheetMode: mode },
+          prev,
+          tariffs
+        );
+        return {
+          ...d,
+          doorSheetMode: mode,
+          materialId: mode === 'high_gloss' ? hg.id : resolved.materialId,
+        };
+      });
+      return {
+        ...prev,
+        doors: nextDoors,
+        debitage: {
+          ...current,
+          defaultDoorSheetMode: mode,
+          doorOverrides: nextMap,
+        },
+      };
+    });
+  };
+
   const handleSelectWorkType = (nextType: WorkType) => {
     onUpdate((prev) =>
       setWorkTypeOnDevis(prev, nextType, {
@@ -349,6 +436,22 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
   };
 
   const handleSendFromConfigurator2D = (payload: Configurator2DPayload) => {
+    if (payload.editingCaissonId) {
+      onUpdate((prev) =>
+        applyConfiguratorEditToDevis(prev, {
+          editingCaissonId: payload.editingCaissonId!,
+          workType: payload.workType,
+          caissons: payload.caissons,
+          overrides: payload.overrides,
+          doors: payload.doors,
+          doorOverrides: payload.doorOverrides,
+          blauerLines: payload.blauerLines,
+          verinQtyDelta: payload.verinQtyDelta,
+        })
+      );
+      setEditingItem(null);
+      return;
+    }
     onUpdate((prev) =>
       applySketchImportToDevis(prev, {
         workType: payload.workType,
@@ -362,6 +465,15 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
         replaceExisting: false,
       })
     );
+  };
+
+  const handleOpenEdit3D = (caisson: CaissonLine) => {
+    setEditingItem({
+      caisson,
+      override: caissonOverrides[caisson.id],
+      workType,
+    });
+    setConfiguratorOpen(true);
   };
 
   const handleSyncFromDevis = () => {
@@ -456,7 +568,10 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
     if (onVerifyBeforeSensitiveAction && !(await onVerifyBeforeSensitiveAction())) {
       return;
     }
-    const csv = buildDebitageCsv(devis, summary, settings, tariffs.workshopName);
+    const csvSettings = isAdmin
+      ? settings
+      : { ...settings, panelPriceMad: 0, chantPricePerMlMad: 0 };
+    const csv = buildDebitageCsv(devis, summary, csvSettings, tariffs.workshopName);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const safeRef = (devis.client.reference || tariffs.workshopName || 'ATELIER').replace(
@@ -1501,18 +1616,32 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
                         </div>
                       </div>
 
-                      {card.hasCustomPieces && (
+                      <div className="no-print flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() =>
-                            updateCaissonOverride(card.caisson.id, {}, true)
-                          }
-                          className="no-print inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#E6C58D] bg-[#24221E] hover:bg-[#2F2D28] border border-[#C49A5C]/40 rounded"
+                          onClick={() => handleOpenEdit3D(card.caisson)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-[#141311] bg-[#D4AF37] hover:bg-[#E2BE48] rounded transition-colors"
+                          title={t(
+                            'Modifier cet élément et inspecter en 3D',
+                            'تعديل العنصر ومعاينته في ثلاثي الأبعاد 3D'
+                          )}
                         >
-                          <RotateCcw className="w-3 h-3" />
-                          {t('Réinitialiser formules', 'إعادة ضبط القطع')}
+                          <Box className="w-3.5 h-3.5" />
+                          <span>{t('Modifier & 3D', 'تعديل & 3D')}</span>
                         </button>
-                      )}
+                        {card.hasCustomPieces && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateCaissonOverride(card.caisson.id, {}, true)
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-[#E6C58D] bg-[#24221E] hover:bg-[#2F2D28] border border-[#C49A5C]/40 rounded"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            {t('Réinitialiser formules', 'إعادة ضبط القطع')}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {/* Clear Per-Caisson Consumption Badges (Visible on Screen & Print PDF) */}
@@ -2325,6 +2454,39 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
                   `الأبواب والواجهات من الدوفي (${doorCards.filter((d) => d.included).length}/${doorCards.length})`
                 )}
               </h3>
+
+              {/* Global Door Cutting-Sheet Selector */}
+              <div className="no-print flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="text-[#57534A] font-medium me-1">
+                  {t('Feuille portes (global) :', 'لوح الأبواب (للجميع) :')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleSetAllDoorsSheetMode('high_gloss')}
+                  className={`px-2.5 py-1 rounded-md border font-semibold transition-colors ${
+                    debitageState.defaultDoorSheetMode === 'high_gloss'
+                      ? 'bg-[#141311] text-[#D4AF37] border-[#D4AF37]'
+                      : 'bg-white text-[#57534A] border-[#DCD9D0] hover:border-[#9A6B32]'
+                  }`}
+                >
+                  {t('High Gloss (feuille dédiée)', 'High Gloss (لوح خاص)')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetAllDoorsSheetMode('same_as_caisson')}
+                  className={`px-2.5 py-1 rounded-md border font-semibold transition-colors ${
+                    debitageState.defaultDoorSheetMode === 'same_as_caisson'
+                      ? 'bg-[#141311] text-[#D4AF37] border-[#D4AF37]'
+                      : 'bg-white text-[#57534A] border-[#DCD9D0] hover:border-[#9A6B32]'
+                  }`}
+                >
+                  {t(
+                    'Même panneau que le caisson / Niche',
+                    'نفس لوح الصندوق / النيش'
+                  )}
+                </button>
+              </div>
+
               {workType === 'niche' && (
                 <span className="no-print text-[11px] font-medium px-2.5 py-0.5 rounded bg-[#FAF9F6] border border-[#C49A5C] text-[#9A6B32]">
                   {t(
@@ -2397,7 +2559,42 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
                         {d.door.label}
                       </td>
                       <td className="py-2 px-3 text-[#57534A]">
-                        {d.materialName}
+                        <div className="no-print space-y-1">
+                          <select
+                            value={
+                              doorOverrides[d.door.id]?.doorSheetMode ??
+                              d.door.doorSheetMode ??
+                              debitageState.defaultDoorSheetMode ??
+                              (/high\s*gloss|acrylique/i.test(d.materialName)
+                                ? 'high_gloss'
+                                : 'same_as_caisson')
+                            }
+                            onChange={(e) =>
+                              handleSetDoorSheetMode(
+                                d.door.id,
+                                e.target.value as DoorSheetMode
+                              )
+                            }
+                            className="w-full max-w-[220px] px-2 py-1 text-[11px] font-medium bg-white border border-[#DCD9D0] rounded focus:outline-none focus:border-[#9A6B32]"
+                          >
+                            <option value="high_gloss">
+                              {t(
+                                'High Gloss (feuille dédiée)',
+                                'High Gloss (لوح خاص)'
+                              )}
+                            </option>
+                            <option value="same_as_caisson">
+                              {t(
+                                'Même panneau que le caisson / Niche',
+                                'نفس لوح الصندوق / النيش'
+                              )}
+                            </option>
+                          </select>
+                          <div className="text-[10px] text-[#6E6A61] truncate max-w-[220px]">
+                            {d.materialName}
+                          </div>
+                        </div>
+                        <span className="hidden print:inline">{d.materialName}</span>
                       </td>
                       <td className="py-2 px-2 text-end w-24">
                         <NumericInput
@@ -2771,9 +2968,14 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
         isOpen={configuratorOpen}
         initialWorkType={workType}
         initialBackType={debitageState.defaultBackType}
+        editingItem={editingItem}
+        isAdmin={isAdmin}
         tariffs={tariffs}
         settings={settings}
-        onClose={() => setConfiguratorOpen(false)}
+        onClose={() => {
+          setConfiguratorOpen(false);
+          setEditingItem(null);
+        }}
         onSendToQuoteAndDebitage={handleSendFromConfigurator2D}
       />
     </div>

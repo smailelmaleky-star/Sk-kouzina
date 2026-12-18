@@ -19,8 +19,6 @@ export interface AuthSession {
   accentColor?: string;
   logoUrl?: string;
   allowDebitage?: boolean;
-  allowProfitCosts?: boolean;
-  allowTarifs?: boolean;
   codeStamp?: string;
   createdAt?: number;
 }
@@ -121,8 +119,6 @@ export const AccessGateView: React.FC<AccessGateViewProps> = ({
         subLabel: result.session.subLabel,
         accentColor: result.session.accentColor,
         allowDebitage: result.session.allowDebitage === true,
-        allowProfitCosts: result.session.allowProfitCosts === true,
-        allowTarifs: result.session.allowTarifs === true,
         codeStamp: result.session.codeStamp,
         createdAt: result.session.createdAt,
       });

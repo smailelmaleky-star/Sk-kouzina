@@ -14,7 +14,20 @@ export type BackMountMode = 'encastre' | 'applique' | 'rainure';
 
 export type CaissonShape = 'standard' | 'angle_l' | 'coin_ferme';
 
+export type CornerOrientation = 'left' | 'right';
+
+export type CornerShelfMode = 'l_shape' | 'per_wing';
+
+export interface ColumnLayoutConfig {
+  shelves: number;
+  drawers: number;
+  rails: number;
+  shelfClearancesMm?: number[];
+}
+
 export type CaissonPricingMode = 'unite' | 'm2' | 'ml';
+
+export type DoorSheetMode = 'high_gloss' | 'same_as_caisson';
 
 export type CaissonMaterialId = string;
 
@@ -144,8 +157,18 @@ export interface CaissonLine {
   moduleCount?: number;
   caissonShape?: CaissonShape;
   secondWidthCm?: number;
+  cornerOrientation?: CornerOrientation;
+  cornerShelfMode?: CornerShelfMode;
   dividerCount?: number;
   shelfCount?: number;
+  shelfClearancesMm?: number[];
+  wing1ShelfCount?: number;
+  wing2ShelfCount?: number;
+  wing1ShelfClearancesMm?: number[];
+  wing2ShelfClearancesMm?: number[];
+  columnLayouts?: ColumnLayoutConfig[];
+  hasPlinthe100?: boolean;
+  plintheHeightMm?: number;
   imageUrl?: string;
 }
 
@@ -183,6 +206,8 @@ export interface DoorLine {
   pricingMode?: 'm2' | 'unite';
   unitPriceM2Override: number | null;
   unitPriceOverride?: number | null;
+  doorSheetMode?: DoorSheetMode;
+  linkedCaissonId?: string;
   imageUrl?: string;
 }
 
@@ -290,6 +315,16 @@ export interface DebitageCaissonOverride {
   moduleCount?: number;
   caissonShape?: CaissonShape;
   secondWidthMm?: number;
+  cornerOrientation?: CornerOrientation;
+  cornerShelfMode?: CornerShelfMode;
+  shelfClearancesMm?: number[];
+  wing1ShelfCount?: number;
+  wing2ShelfCount?: number;
+  wing1ShelfClearancesMm?: number[];
+  wing2ShelfClearancesMm?: number[];
+  columnLayouts?: ColumnLayoutConfig[];
+  hasPlinthe100?: boolean;
+  plintheHeightMm?: number;
   customPieces?: DebitagePiece[];
 }
 
@@ -298,11 +333,14 @@ export interface DebitageDoorOverride {
   heightMm?: number;
   widthMm?: number;
   quantity?: number;
+  doorSheetMode?: DoorSheetMode;
+  linkedCaissonId?: string;
 }
 
 export interface DebitageState {
   workType?: WorkType;
   defaultBackType?: BackType;
+  defaultDoorSheetMode?: DoorSheetMode;
   customized?: boolean;
   pieces: DebitagePiece[];
   settings: DebitageSheetSettings;

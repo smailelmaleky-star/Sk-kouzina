@@ -247,14 +247,10 @@ export default function App() {
       const nextLabel = check.subLabel || current.subLabel;
       const nextColor = check.accentColor || current.accentColor;
       const nextAllowDebitage = check.allowDebitage === true;
-      const nextAllowProfitCosts = check.allowProfitCosts === true;
-      const nextAllowTarifs = check.allowTarifs === true;
       if (
         nextLabel !== current.subLabel ||
         nextColor !== current.accentColor ||
-        nextAllowDebitage !== Boolean(current.allowDebitage) ||
-        nextAllowProfitCosts !== Boolean(current.allowProfitCosts) ||
-        nextAllowTarifs !== Boolean(current.allowTarifs)
+        nextAllowDebitage !== Boolean(current.allowDebitage)
       ) {
         setAuthSession((prev) =>
           prev && prev.role === 'subscriber'
@@ -263,15 +259,12 @@ export default function App() {
                 subLabel: nextLabel,
                 accentColor: nextColor,
                 allowDebitage: nextAllowDebitage,
-                allowProfitCosts: nextAllowProfitCosts,
-                allowTarifs: nextAllowTarifs,
               }
             : prev
         );
         setView((cur) => {
           if (cur === 'debitage' && !nextAllowDebitage) return 'calculator';
-          if (cur === 'profitability' && !nextAllowProfitCosts) return 'calculator';
-          if (cur === 'tariffs' && !nextAllowTarifs) return 'calculator';
+          if (cur === 'profitability' || cur === 'tariffs') return 'calculator';
           return cur;
         });
       }
@@ -1639,7 +1632,7 @@ export default function App() {
           <DebitageView
             devis={devis}
             tariffs={tariffs}
-            isAdmin={isAdmin || Boolean(authSession?.allowProfitCosts)}
+            isAdmin={isAdmin}
             subscriberAccentColor={subscriberAccentColor}
             subscriberLabel={subscriberLabel}
             onVerifyBeforeSensitiveAction={() => verifyActiveSession('sensitive')}
