@@ -59,7 +59,8 @@ export function getBackPieceMaterialName(
 export function detectCaissonShapeAndWing2(
   label: string,
   category: CaissonCategory,
-  widthMm: number
+  widthMm: number,
+  depthMm?: number
 ): { shape: CaissonShape; secondWidthMm: number } {
   const upper = (label || '').toUpperCase();
   const quadMatch = (label || '').match(
@@ -70,19 +71,25 @@ export function detectCaissonShapeAndWing2(
     upper.includes('COIN_FERM') ||
     upper.includes('FERME') ||
     upper.includes('FERMÉ') ||
-    upper.includes('كوان مسدود')
+    label.includes('كوان مسدود')
   ) {
     return { shape: 'coin_ferme', secondWidthMm: widthMm };
   }
+  const isCorner63 =
+    Math.round(widthMm) === 630 &&
+    (category === 'caissons_hauts' || (depthMm !== undefined && depthMm <= 400));
   if (
     upper.includes('EN C') ||
     upper.includes('EN L') ||
     upper.includes('COIN L') ||
+    upper.includes('COIN_L') ||
     upper.includes('ANGLE') ||
+    label.includes('كوان') ||
+    isCorner63 ||
     Boolean(quadMatch)
   ) {
     const rawL2 = quadMatch ? rawDimToMm(Number(quadMatch[3].replace(',', '.'))) : 0;
-    const fallbackL2 = category === 'caissons_hauts' ? Math.min(widthMm, 630) : widthMm;
+    const fallbackL2 = category === 'caissons_hauts' || isCorner63 ? Math.min(widthMm, 630) : widthMm;
     return {
       shape: 'angle_l',
       secondWidthMm: rawL2 > 0 ? rawL2 : fallbackL2,
@@ -402,7 +409,11 @@ export function getDefaultShelfCountByHeight(
   const upper = label.toUpperCase();
   const isNormal = /\bNORMAL\b/i.test(upper) || label.includes('عادي');
   const isEvier =
-    !isNormal && (upper.includes('EVIER') || upper.includes('ÉVIER') || label.includes('حوض'));
+    !isNormal &&
+    (upper.includes('EVIER') ||
+      upper.includes('ÉVIER') ||
+      label.includes('حوض') ||
+      label.includes('ليفي'));
   const isPlaque =
     !isNormal && (upper.includes('PLAQUE') || label.includes('بلاك'));
   const isFour = !isNormal && upper.includes('FOUR');
@@ -415,7 +426,7 @@ export function getDefaultShelfCountByHeight(
   const h = Number.isFinite(heightMm) ? heightMm : 700;
   if (h < 300) return 0;
   if (h < 550) return 1;
-  if (h < 1000) return 2; // 700 mm (70 cm) = 2 étagères
+  if (h < 1000) return 2; // 700 mm (70 cm / السبعين) = 2 étagères
   if (h < 1500) return 3;
   if (h < 2150) return 4;
   return 5;
@@ -432,7 +443,8 @@ export function getDefaultTopStyleForCaisson(
     shape === 'angle_l' ||
     upper.includes('EN L') ||
     upper.includes('COIN L') ||
-    upper.includes('EN C');
+    upper.includes('EN C') ||
+    (label.includes('كوان') && !label.includes('كوان مسدود'));
 
   // Coin L garde toujours ses 2 panneaux complets fond bas + fond haut sans traverse
   if (isAngleKeyword) return 'plafond';
@@ -445,7 +457,10 @@ export function getDefaultTopStyleForCaisson(
   }
 
   const isEvier =
-    upper.includes('EVIER') || upper.includes('ÉVIER') || label.includes('حوض');
+    upper.includes('EVIER') ||
+    upper.includes('ÉVIER') ||
+    label.includes('حوض') ||
+    label.includes('ليفي');
   const isPlaque = upper.includes('PLAQUE') || label.includes('بلاك');
 
   // Traverses réservées exclusivement aux types Plaque et Évier
@@ -646,10 +661,19 @@ export function decomposeStructureToPieces(
   const safeModules = Math.max(1, Math.min(6, Math.round(input.moduleCount ?? 1)));
 
   const upper = (input.sourceLabel || '').toUpperCase();
-  const isEvier = upper.includes('EVIER') || upper.includes('ÉVIER');
+  const isEvier =
+    upper.includes('EVIER') ||
+    upper.includes('ÉVIER') ||
+    (input.sourceLabel || '').includes('حوض') ||
+    (input.sourceLabel || '').includes('ليفي');
   const isFour = upper.includes('FOUR');
 
-  const detected = detectCaissonShapeAndWing2(input.sourceLabel, input.category, safeL);
+  const detected = detectCaissonShapeAndWing2(
+    input.sourceLabel,
+    input.category,
+    safeL,
+    safeP
+  );
   const shape: CaissonShape = input.caissonShape ?? detected.shape;
   const L1 = safeL;
   const L2 = Math.max(200, Math.round(input.secondWidthMm ?? detected.secondWidthMm));
@@ -1280,7 +1304,7 @@ export function generatePiecesForSingleCaisson(
     tariffs.materials.find((m) => m.id === c.materialId)?.label ??
     'Latté Mélaminé 18mm';
 
-  const detected = detectCaissonShapeAndWing2(c.label, c.category, safeL);
+  const detected = detectCaissonShapeAndWing2(c.label, c.category, safeL, safeP);
   const caissonShape: CaissonShape =
     override?.caissonShape ?? c.caissonShape ?? detected.shape;
 
@@ -1890,18 +1914,20 @@ function escapeCsvCell(value: string | number): string {
 export function buildDebitageCsv(
   devis: DevisDocument,
   summary: DebitageSummaryTotals,
-  settings: DebitageSheetSettings
+  settings: DebitageSheetSettings,
+  workshopName?: string
 ): string {
   const panelPrice = Math.max(0, settings.panelPriceMad ?? 0);
   const chantPrice = Math.max(0, settings.chantPricePerMlMad ?? 0);
   const hasPrices = panelPrice > 0 || chantPrice > 0;
+  const brandHeader = (workshopName || '').trim() || 'ATELIER MENUISERIE';
 
   const lines: string[] = [];
   const addRow = (cells: Array<string | number>) => {
     lines.push(cells.map(escapeCsvCell).join(';'));
   };
 
-  addRow(['SK KOUZINA — FICHE DE DÉBITAGE ATELIER']);
+  addRow([`${brandHeader} — FICHE DE DÉBITAGE ATELIER`]);
   addRow([
     'Référence Devis',
     devis.client.reference || '-',

@@ -10,11 +10,16 @@ import {
 } from '../utils/calculations';
 import { getProjectTypeLabel, useLanguage } from '../utils/i18n';
 import { buildClientWhatsAppMessage, buildWhatsAppHref } from '../utils/whatsapp';
+import { SignatureAccentBar, SignatureColorDot } from './SignatureAccent';
 
 interface ClientDevisViewProps {
   devis: DevisDocument;
   tariffs: TariffCatalog;
   totals: DevisTotals;
+  canExportHtml?: boolean;
+  subscriberAccentColor?: string;
+  subscriberLabel?: string;
+  onVerifyBeforeSensitiveAction?: () => Promise<boolean>;
   onBackToCalculator: () => void;
 }
 
@@ -22,6 +27,10 @@ export const ClientDevisView: React.FC<ClientDevisViewProps> = ({
   devis,
   tariffs,
   totals,
+  canExportHtml = false,
+  subscriberAccentColor,
+  subscriberLabel,
+  onVerifyBeforeSensitiveAction,
   onBackToCalculator,
 }) => {
   const [detailLevel, setDetailLevel] = useState<'detail' | 'lots'>('detail');
@@ -59,6 +68,9 @@ export const ClientDevisView: React.FC<ClientDevisViewProps> = ({
   })();
 
   const handleDownloadHtml = async () => {
+    if (onVerifyBeforeSensitiveAction && !(await onVerifyBeforeSensitiveAction())) {
+      return;
+    }
     const articleEl = articleRef.current;
     if (!articleEl || exportingHtml) return;
     setExportingHtml(true);
@@ -152,7 +164,11 @@ ${clone.outerHTML}
   return (
     <div className="space-y-4">
       {/* Screen-only toolbar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-4 bg-white border border-[#E5E3DD] rounded-lg px-4 py-3">
+      <div className="no-print bg-white border border-[#E5E3DD] rounded-lg overflow-hidden">
+        {subscriberAccentColor && (
+          <SignatureAccentBar color={subscriberAccentColor} className="w-full h-1 block" />
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -171,6 +187,12 @@ ${clone.outerHTML}
               )}
             </span>
           </div>
+          {subscriberAccentColor && (
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium rounded bg-[#FAF9F6] border border-[#E5E3DD] text-[#1C1B18]">
+              <SignatureColorDot color={subscriberAccentColor} sizeClass="w-2 h-2" />
+              {subscriberLabel || t('Espace Abonné', 'فضاء المشترك')}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -209,15 +231,17 @@ ${clone.outerHTML}
             </button>
           </div>
 
-          <button
-            type="button"
-            disabled={exportingHtml}
-            onClick={() => void handleDownloadHtml()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1C1B18] bg-[#F4F2EC] hover:bg-[#E8E4DA] border border-[#DCD9D0] disabled:opacity-50 rounded-md whitespace-nowrap shrink-0"
-          >
-            <Download className="w-3.5 h-3.5 text-[#9A6B32]" />
-            {exportingHtml ? t('Export...', 'جاري التحميل...') : t('Télécharger HTML', 'تحميل HTML')}
-          </button>
+          {canExportHtml && (
+            <button
+              type="button"
+              disabled={exportingHtml}
+              onClick={() => void handleDownloadHtml()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1C1B18] bg-[#F4F2EC] hover:bg-[#E8E4DA] border border-[#DCD9D0] disabled:opacity-50 rounded-md whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 text-[#9A6B32]" />
+              {exportingHtml ? t('Export...', 'جاري التحميل...') : t('Télécharger HTML', 'تحميل HTML')}
+            </button>
+          )}
 
           <div className="inline-flex items-center gap-1 bg-[#EFECE5] p-1 rounded-lg">
             <button
@@ -254,12 +278,18 @@ ${clone.outerHTML}
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={async () => {
+              if (onVerifyBeforeSensitiveAction && !(await onVerifyBeforeSensitiveAction())) {
+                return;
+              }
+              window.print();
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#9A6B32] hover:bg-[#7D5524] rounded-md whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" />
             {t('Imprimer / PDF', 'طباعة / PDF')}
           </button>
+        </div>
         </div>
       </div>
 
@@ -271,19 +301,45 @@ ${clone.outerHTML}
       >
         {/* Header / Letterhead */}
         <header className="flex flex-wrap items-start justify-between gap-6 border-b-2 border-[#1C1B18] pb-6">
-          <div>
-            <div className="font-display text-2xl font-bold tracking-tight text-[#1C1B18]">
-              {tariffs.workshopName}
-            </div>
-            <div className="text-sm font-medium text-[#9A6B32] mt-0.5">
-              {tariffs.workshopSubtitle}
-            </div>
-            <div className="text-xs text-[#57534A] mt-2 space-y-0.5">
-              <div>{tariffs.workshopAddress}</div>
-              <div className="font-mono" dir="ltr">
-                {t('Tél', 'الهاتف')} : {tariffs.workshopPhone} · {tariffs.workshopEmail}
+          <div className="flex items-start gap-4">
+            {tariffs.workshopLogoUrl && (
+              <img
+                src={tariffs.workshopLogoUrl}
+                alt={tariffs.workshopName || 'Logo'}
+                className="w-16 h-16 object-contain rounded-md border border-[#E5E3DD] bg-white p-1 shrink-0"
+              />
+            )}
+            <div>
+              <div className="font-display text-2xl font-bold tracking-tight text-[#1C1B18]">
+                {tariffs.workshopName || tariffs.artisanFullName || t('Atelier Sur Mesure', 'ورشة النجارة')}
               </div>
-              <div className="font-mono text-[#6E6A61]">{tariffs.workshopIce}</div>
+              {(tariffs.workshopSubtitle || tariffs.artisanFullName) && (
+                <div className="text-sm font-medium text-[#9A6B32] mt-0.5">
+                  {tariffs.workshopSubtitle || tariffs.artisanFullName}
+                </div>
+              )}
+              <div className="text-xs text-[#57534A] mt-2 space-y-0.5">
+                {(tariffs.workshopAddress || tariffs.workshopCity) && (
+                  <div>
+                    {[tariffs.workshopAddress, tariffs.workshopCity]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                )}
+                {(tariffs.workshopPhone || tariffs.workshopEmail) && (
+                  <div className="font-mono" dir="ltr">
+                    {[
+                      tariffs.workshopPhone ? `${t('Tél', 'الهاتف')} : ${tariffs.workshopPhone}` : '',
+                      tariffs.workshopEmail,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                )}
+                {tariffs.workshopIce && (
+                  <div className="font-mono text-[#6E6A61]">{tariffs.workshopIce}</div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -848,8 +904,8 @@ ${clone.outerHTML}
             </div>
             <p className="text-[11px] text-[#6E6A61] pt-2 leading-relaxed">
               {t(
-                'Ce devis est établi sur la base des dimensions préliminaires. Les cotes définitives seront relevées par notre technicien SK KOUZINA avant lancement en fabrication.',
-                'تم إعداد هذا البيان التقديري بناءً على المقاسات الأولية. سيتم أخذ المقاسات النهائية من طرف تقني SK KOUZINA قبل الشروع في التصنيع.'
+                `Ce devis est établi sur la base des dimensions préliminaires. Les cotes définitives seront relevées par notre technicien ${tariffs.workshopName ? `${tariffs.workshopName} ` : ''}avant lancement en fabrication.`,
+                `تم إعداد هذا البيان التقديري بناءً على المقاسات الأولية. سيتم أخذ المقاسات النهائية من طرف التقني ${tariffs.workshopName ? `(${tariffs.workshopName}) ` : ''}قبل الشروع في التصنيع.`
               )}
             </p>
           </div>
@@ -944,10 +1000,12 @@ ${clone.outerHTML}
           </div>
           <div className="text-end">
             <div className="font-semibold text-[#1C1B18]">
-              {t('Pour', 'عن')} {tariffs.workshopName}
+              {t('Pour', 'عن')} {tariffs.workshopName || tariffs.artisanFullName || t('l’Atelier', 'الورشة')}
             </div>
             <div className="text-[11px] text-[#6E6A61] mt-0.5">
-              {t('Direction & Atelier · Ain Chock, Casablanca', 'الإدارة والورشة · عين الشق، الدار البيضاء')}
+              {tariffs.workshopCity || tariffs.workshopAddress
+                ? `${t('Direction & Atelier', 'الإدارة والورشة')} · ${tariffs.workshopCity || tariffs.workshopAddress}`
+                : t('Direction & Atelier', 'الإدارة والورشة')}
             </div>
             <div className="h-20 mt-3 border border-dashed border-[#D6D3C9] rounded" />
           </div>

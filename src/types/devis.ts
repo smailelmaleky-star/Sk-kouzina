@@ -101,6 +101,11 @@ export interface TariffCatalog {
   workshopPhone: string;
   workshopEmail: string;
   workshopIce: string;
+  workshopLogoUrl?: string;
+  artisanFullName?: string;
+  workshopCity?: string;
+  subscriptionFormula?: string;
+  contractConditions?: string;
   materials: TariffMaterial[];
   caissonPresets: TariffCaissonPreset[];
   doorPresets?: TariffDoorPreset[];

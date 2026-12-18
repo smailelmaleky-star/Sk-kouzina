@@ -36,6 +36,7 @@ interface CaissonScannerModalProps {
   tariffs: TariffCatalog;
   marginPercent: number;
   defaultBackType?: BackType;
+  isAdmin?: boolean;
   onClose: () => void;
   onImport: (lines: CaissonLine[], replaceExisting: boolean) => void;
 }
@@ -45,6 +46,7 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
   tariffs,
   marginPercent,
   defaultBackType,
+  isAdmin = false,
   onClose,
   onImport,
 }) => {
@@ -124,10 +126,10 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
     const timeoutId = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
-    }, 90000);
+    }, 28000);
 
     try {
-      const prepared = await prepareScanImage(file, 800, 0.7);
+      const prepared = await prepareScanImage(file, 960, 0.7);
       setPreviewUrl(prepared.previewDataUrl);
 
       if (controller.signal.aborted) return;
@@ -175,8 +177,8 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
       if (isAbort) {
         setError(
           t(
-            'Délai dépassé (90s) : connexion lente. Appuyez sur « Réessayer / إعادة المحاولة » ou utilisez l’onglet « Coller texte ».',
-            'انتهت مهلة الانتظار (90 ثانية): الاتصال بطيء. اضغط على « إعادة المحاولة / Réessayer » أو استعمل تبويب « لصق قائمة نصية ».'
+            'Délai dépassé : connexion lente. Appuyez sur « Réessayer / إعادة المحاولة » ou utilisez l’onglet « Coller texte ».',
+            'انتهت مهلة الانتظار: الاتصال بطيء. اضغط على « إعادة المحاولة / Réessayer » أو استعمل تبويب « لصق قائمة نصية ».'
           )
         );
       } else {
@@ -348,8 +350,8 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
               </h2>
               <p className="text-xs text-[#B5B0A5]">
                 {t(
-                  'Prenez en photo vos cotes manuscrites — correspondance automatique avec le tarif Fancy Wood',
-                  'صوّر المقاسات المكتوبة بخط اليد — مطابقة تلقائية مع تعريفة Fancy Wood'
+                  'Prenez en photo vos cotes manuscrites — correspondance automatique avec le tarif SK KOUZINA',
+                  'صوّر المقاسات المكتوبة بخط اليد — مطابقة تلقائية مع تعريفة SK KOUZINA'
                 )}
               </p>
             </div>
@@ -516,8 +518,8 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
                   </h3>
                   <p className="text-xs text-[#6E6A61] mt-0.5">
                     {t(
-                      'Collez vos lignes H × L × P (ex : "70 x 80 x 33" ou "70 63 . 33 . coin L"). Correspondance automatique avec Fancy Wood.',
-                      'ألصق أسطر الصناديق (مثال: "70 x 80 x 33" أو "70 63 . 33 . coin L") للمطابقة الفورية مع تعريفة Fancy Wood.'
+                      'Collez vos lignes H × L × P (ex : "70 x 80 x 33" ou "70 63 . 33 . coin L"). Correspondance automatique avec SK KOUZINA.',
+                      'ألصق أسطر الصناديق (مثال: "70 x 80 x 33" أو "70 63 . 33 . coin L") للمطابقة الفورية مع تعريفة SK KOUZINA.'
                     )}
                   </p>
                 </div>
@@ -572,12 +574,12 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
               <div className={`${previewUrl ? 'md:col-span-8' : 'md:col-span-12'} text-center space-y-2.5 py-4`}>
                 <Loader2 className="w-7 h-7 animate-spin text-[#9A6B32] mx-auto" />
                 <div className="text-sm font-semibold text-[#1C1B18]">
-                  {t('Lecture IA Gemini 2.5 Flash (max 90s)...', 'قراءة بالذكاء الاصطناعي (حتى 90 ثانية)...')}
+                  {t('Lecture IA ultra-rapide en cours...', 'قراءة سريعة بالذكاء الاصطناعي...')}
                 </div>
                 <p className="text-xs text-[#6E6A61]">
                   {t(
-                    'Extraction automatique des mesures et calcul sur le tarif Fancy Wood',
-                    'استخراج تلقائي للمقاسات وحساب حسب تعريفة Fancy Wood'
+                    'Extraction automatique des mesures et calcul sur le tarif SK KOUZINA',
+                    'استخراج تلقائي للمقاسات وحساب حسب تعريفة SK KOUZINA'
                   )}
                 </p>
                 <button
@@ -766,7 +768,7 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
                                 }`}
                               >
                                 <CheckCircle2 className="w-3 h-3" />
-                                {matched ? 'Fancy Wood' : t('Sur mesure (m²)', 'تفصيل (م²)')}
+                                {matched ? 'SK KOUZINA' : t('Sur mesure (m²)', 'تفصيل (م²)')}
                               </span>
                               <span className="text-xs font-mono text-[#6E6A61] truncate">
                                 {t('Lu :', 'المقروء:')} « <span dir="ltr">{r.rawText}</span> »
@@ -785,7 +787,7 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
                           <div className="grid grid-cols-12 gap-2 items-end">
                             <div className="col-span-12 sm:col-span-5">
                               <label className="block text-[10px] text-[#6E6A61] mb-1">
-                                {t('Correspondance Tarif Fancy Wood', 'المطابقة مع تعريفة Fancy Wood')}
+                                {t('Correspondance Tarif SK KOUZINA', 'المطابقة مع تعريفة SK KOUZINA')}
                               </label>
                               <select
                                 value={r.presetId ?? ''}
@@ -941,8 +943,13 @@ export const CaissonScannerModal: React.FC<CaissonScannerModalProps> = ({
             </label>
             {rows.length > 0 && (
               <div className="font-mono tabular-nums text-[#1C1B18]">
-                {t('Atelier :', 'الورشة:')}{' '}
-                <strong dir="ltr">{formatMAD(totalAtelier)}</strong> · {t('Client :', 'الزبون:')}{' '}
+                {isAdmin && (
+                  <>
+                    {t('Atelier :', 'الورشة:')}{' '}
+                    <strong dir="ltr">{formatMAD(totalAtelier)}</strong> ·{' '}
+                  </>
+                )}
+                {t('Client :', 'الزبون:')}{' '}
                 <strong className="text-[#9A6B32]" dir="ltr">
                   {formatMAD(totalClient)}
                 </strong>

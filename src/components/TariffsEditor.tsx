@@ -4,10 +4,12 @@ import { CaissonCategory, TariffCatalog } from '../types/devis';
 import { formatMAD } from '../utils/calculations';
 import { getBlauerCategoryLabel, getCaissonCategoryLabel, useLanguage } from '../utils/i18n';
 import { ProductImageSlot } from './ProductImageSlot';
+import { LogoUploader } from './LogoUploader';
 import { NumericInput } from './NumericInput';
 
 interface TariffsEditorProps {
   tariffs: TariffCatalog;
+  isAdmin?: boolean;
   onChange: (next: TariffCatalog) => void;
   onResetDefaults: () => void;
 }
@@ -16,6 +18,7 @@ type TariffTab = 'materials' | 'caissons' | 'doors' | 'marbles' | 'hinges' | 'bl
 
 export const TariffsEditor: React.FC<TariffsEditorProps> = ({
   tariffs,
+  isAdmin = false,
   onChange,
   onResetDefaults,
 }) => {
@@ -37,7 +40,9 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
             )}
           </div>
           <h1 className="text-2xl font-semibold text-[#1C1B18] mt-1">
-            {t('Tarifs éditables SK KOUZINA', 'تعرفات SK KOUZINA القابلة للتعديل')}
+            {tariffs.workshopName
+              ? t(`Tarifs éditables · ${tariffs.workshopName}`, `التعرفات القابلة للتعديل · ${tariffs.workshopName}`)
+              : t('Tarifs éditables Atelier', 'التعرفات القابلة للتعديل')}
           </h1>
         </div>
 
@@ -271,8 +276,8 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
             <div>
               <span className="text-sm font-semibold text-[#1C1B18]">
                 {t(
-                  `Tarifs Caissons Fancy Wood & Dressing (${tariffs.caissonPresets.length})`,
-                  `تعرفة صناديق Fancy Wood والدريسينغ (${tariffs.caissonPresets.length})`
+                  `Tarifs Caissons SK KOUZINA & Dressing (${tariffs.caissonPresets.length})`,
+                  `تعرفة صناديق SK KOUZINA والدريسينغ (${tariffs.caissonPresets.length})`
                 )}
               </span>
               <span className="block text-[11px] text-[#6E6A61]">
@@ -1146,6 +1151,10 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               {t('Identité Atelier (En-tête Devis Client)', 'هوية الورشة (رأس كلفة الزبون)')}
             </h3>
             <div className="space-y-3">
+              <LogoUploader
+                logoUrl={tariffs.workshopLogoUrl}
+                onChange={(url) => onChange({ ...tariffs, workshopLogoUrl: url })}
+              />
               <div>
                 <label className="block text-xs text-[#57534A] mb-1">
                   {t('Raison sociale / Enseigne', 'الاسم التجاري / الورشة')}
@@ -1159,6 +1168,17 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               </div>
               <div>
                 <label className="block text-xs text-[#57534A] mb-1">
+                  {t('Prénom & Nom (Gérant / Artisan)', 'الاسم الشخصي والعائلي (المسؤول)')}
+                </label>
+                <input
+                  type="text"
+                  value={tariffs.artisanFullName ?? ''}
+                  onChange={(e) => onChange({ ...tariffs, artisanFullName: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-[#DCD9D0] rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-[#57534A] mb-1">
                   {t('Activité', 'النشاط')}
                 </label>
                 <input
@@ -1167,6 +1187,32 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                   onChange={(e) => onChange({ ...tariffs, workshopSubtitle: e.target.value })}
                   className="w-full px-3 py-2 text-sm border border-[#DCD9D0] rounded-md"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-[#57534A] mb-1">
+                    {t('Ville', 'المدينة')}
+                  </label>
+                  <input
+                    type="text"
+                    value={tariffs.workshopCity ?? ''}
+                    onChange={(e) => onChange({ ...tariffs, workshopCity: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-[#DCD9D0] rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#57534A] mb-1">
+                    {t('Formule / Contrat', 'صيغة الاشتراك / العقد')}
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={tariffs.subscriptionFormula ?? ''}
+                    onChange={(e) => onChange({ ...tariffs, subscriptionFormula: e.target.value })}
+                    placeholder="200 DH/mois"
+                    className="w-full px-3 py-2 text-sm border border-[#DCD9D0] rounded-md"
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs text-[#57534A] mb-1">
@@ -1217,6 +1263,17 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                   className="w-full px-3 py-2 text-sm font-mono border border-[#DCD9D0] rounded-md"
                 />
               </div>
+              <div>
+                <label className="block text-xs text-[#57534A] mb-1">
+                  {t('Conditions du contrat (optionnel)', 'شروط العقد الإضافية')}
+                </label>
+                <textarea
+                  rows={2}
+                  value={tariffs.contractConditions ?? ''}
+                  onChange={(e) => onChange({ ...tariffs, contractConditions: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-[#DCD9D0] rounded-md"
+                />
+              </div>
             </div>
           </div>
 
@@ -1225,6 +1282,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
               {t('Paramètres par défaut des nouveaux devis', 'الإعدادات الافتراضية للكلفات الجديدة')}
             </h3>
             <div className="grid grid-cols-2 gap-4">
+              {isAdmin && (
               <div>
                 <label className="block text-xs text-[#57534A] mb-1">
                   {t('Marge Atelier (%)', 'هامش الورشة (%)')}
@@ -1246,6 +1304,7 @@ export const TariffsEditor: React.FC<TariffsEditorProps> = ({
                   className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#DCD9D0] rounded-md"
                 />
               </div>
+              )}
               <div>
                 <label className="block text-xs text-[#57534A] mb-1">
                   {t('Pose forfait défaut (DH)', 'سعر التركيب الافتراضي (درهم)')}

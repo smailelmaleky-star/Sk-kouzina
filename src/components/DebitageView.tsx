@@ -58,10 +58,14 @@ import {
 import { NumericInput } from './NumericInput';
 import { SketchScannerModal } from './SketchScannerModal';
 import { Configurator2DModal, Configurator2DPayload } from './Configurator2DModal';
+import { SignatureAccentBar, SignatureColorDot } from './SignatureAccent';
 
 interface DebitageViewProps {
   devis: DevisDocument;
   tariffs: TariffCatalog;
+  subscriberAccentColor?: string;
+  subscriberLabel?: string;
+  onVerifyBeforeSensitiveAction?: () => Promise<boolean>;
   onUpdate: React.Dispatch<React.SetStateAction<DevisDocument>>;
 }
 
@@ -74,6 +78,9 @@ const SHEET_PRESETS = [
 export const DebitageView: React.FC<DebitageViewProps> = ({
   devis,
   tariffs,
+  subscriberAccentColor,
+  subscriberLabel,
+  onVerifyBeforeSensitiveAction,
   onUpdate,
 }) => {
   const { lang, t } = useLanguage();
@@ -178,7 +185,7 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
     note: string;
   }>(() => ({
     materialName:
-      tariffs.materials[0]?.label ?? 'Latté Mélaminé Blanc 18mm (Fancy Wood)',
+      tariffs.materials[0]?.label ?? 'Latté Mélaminé Blanc 18mm (SK KOUZINA)',
     sourceLabel: 'Ajout manuel atelier',
     partName: 'Fileur / Joue de finition',
     lengthMm: 700,
@@ -443,11 +450,14 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
     });
   };
 
-  const handleExportCsv = () => {
-    const csv = buildDebitageCsv(devis, summary, settings);
+  const handleExportCsv = async () => {
+    if (onVerifyBeforeSensitiveAction && !(await onVerifyBeforeSensitiveAction())) {
+      return;
+    }
+    const csv = buildDebitageCsv(devis, summary, settings, tariffs.workshopName);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
-    const safeRef = (devis.client.reference || 'SK_KOUZINA').replace(
+    const safeRef = (devis.client.reference || tariffs.workshopName || 'ATELIER').replace(
       /[^A-Za-z0-9_-]+/g,
       '_'
     );
@@ -460,9 +470,12 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const handleExportPdfPrint = () => {
+  const handleExportPdfPrint = async () => {
+    if (onVerifyBeforeSensitiveAction && !(await onVerifyBeforeSensitiveAction())) {
+      return;
+    }
     const prevTitle = document.title;
-    const safeRef = (devis.client.reference || 'SK_KOUZINA').replace(
+    const safeRef = (devis.client.reference || tariffs.workshopName || 'ATELIER').replace(
       /[^A-Za-z0-9_-]+/g,
       '_'
     );
@@ -492,7 +505,11 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Screen-only Obsidian Workshop Header */}
-      <section className="no-print bg-[#141311] text-[#F5F3EE] rounded-xl p-5 sm:p-6 border border-[#2A2823] space-y-5">
+      <section className="no-print bg-[#141311] text-[#F5F3EE] rounded-xl border border-[#2A2823] overflow-hidden">
+        {subscriberAccentColor && (
+          <SignatureAccentBar color={subscriberAccentColor} className="w-full h-1 block" />
+        )}
+        <div className="p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#C49A5C] font-medium">
@@ -503,6 +520,15 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
                   'استعمال داخلي للورشة · غير ظاهر في الدوفي أو العقد'
                 )}
               </span>
+              {subscriberAccentColor && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-semibold rounded bg-[#1E1C18] border border-[#38352E] text-[#E8E4DA]">
+                    <SignatureColorDot color={subscriberAccentColor} sizeClass="w-2 h-2" />
+                    {subscriberLabel || t('Espace Abonné', 'فضاء المشترك')}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span className="font-mono text-[#E8E4DA]" dir="ltr">
                 {devis.client.reference}
@@ -572,7 +598,7 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
 
             <button
               type="button"
-              onClick={handleExportCsv}
+              onClick={() => void handleExportCsv()}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-[#F5F3EE] bg-[#24221E] hover:bg-[#2F2D28] border border-[#38352E] rounded-md transition-colors whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5 text-[#C49A5C]" />
@@ -590,7 +616,7 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
 
             <button
               type="button"
-              onClick={handleExportPdfPrint}
+              onClick={() => void handleExportPdfPrint()}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#141311] bg-[#C49A5C] hover:bg-[#D4AD70] rounded-md transition-colors whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
@@ -770,6 +796,7 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
               </div>
             </div>
           )}
+        </div>
         </div>
       </section>
 
@@ -1100,18 +1127,27 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
       <article className="print-only-container space-y-6">
         {/* Print-only Header */}
         <header className="hidden print:flex items-start justify-between border-b-2 border-[#1C1B18] pb-4">
-          <div>
-            <div className="font-display text-xl font-bold text-[#1C1B18]">
-              {tariffs.workshopName} — FICHE DE DÉBITAGE ATELIER
-            </div>
-            <div className="text-xs text-[#57534A] mt-1">
-              Document interne atelier & fournisseur de découpe · Dimensions en millimètres (mm)
-            </div>
+          <div className="flex items-start gap-3">
+            {tariffs.workshopLogoUrl && (
+              <img
+                src={tariffs.workshopLogoUrl}
+                alt={tariffs.workshopName || 'Logo'}
+                className="w-12 h-12 object-contain shrink-0"
+              />
+            )}
+            <div>
+              <div className="font-display text-xl font-bold text-[#1C1B18]">
+                {tariffs.workshopName ? `${tariffs.workshopName} — ` : ''}FICHE DE DÉBITAGE ATELIER
+              </div>
+              <div className="text-xs text-[#57534A] mt-1">
+                Document interne atelier & fournisseur de découpe · Dimensions en millimètres (mm)
+              </div>
             <div className="text-xs text-[#1C1B18] mt-1.5 font-medium" dir="ltr">
               Ouvrage : {workRules.labelFr} · Plaque : {settings.sheetLengthMm} × {settings.sheetWidthMm} mm · Chute : +
               {settings.wastePercent}% · Épaisseur E : {settings.panelThicknessMm} mm
               {panelPriceMad > 0 ? ` · Prix panneau : ${formatMAD(panelPriceMad)}` : ''}
               {chantPricePerMlMad > 0 ? ` · Chant PVC : ${formatMAD(chantPricePerMlMad)}/ml` : ''}
+            </div>
             </div>
           </div>
           <div className="text-end text-xs">

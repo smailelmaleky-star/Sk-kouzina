@@ -22,16 +22,21 @@ export const DEFAULT_TARIFFS: TariffCatalog = {
   workshopName: 'SK KOUZINA',
   workshopSubtitle: 'Cuisine & Dressing sur mesure',
   workshopAddress: 'Quartier Ain Chock, Casablanca',
-  workshopPhone: '+212 6 00 00 00 00',
+  workshopPhone: '0672251994',
   workshopEmail: 'contact@skkouzina.ma',
   workshopIce: 'ICE : 002948512000047',
+  workshopLogoUrl: '',
+  artisanFullName: 'إسماعيل المالكي MALEKY EL SMAIL',
+  workshopCity: 'Casablanca',
+  subscriptionFormula: 'Atelier Propriétaire',
+  contractConditions: '',
   materials: [
     {
       id: 'mat_latte_blanc',
-      label: 'Latté Mélaminé Blanc 18mm (Fancy Wood)',
+      label: 'Latté Mélaminé Blanc 18mm (SK KOUZINA)',
       category: 'caisson',
       pricePerM2: 480,
-      description: 'Panneau latté mélaminé blanc prêt-à-poser (Base tarif Fancy Wood)',
+      description: 'Panneau latté mélaminé blanc prêt-à-poser (Base tarif SK KOUZINA)',
       imageUrl: SAMPLE_PRODUCT_IMAGES.caisson,
     },
     {
@@ -132,7 +137,7 @@ export const DEFAULT_TARIFFS: TariffCatalog = {
     },
   ],
   caissonPresets: [
-    // --- FANCY WOOD : CAISSONS BAS LATTE MELANINE BLANC (Page 1) ---
+    // --- SK KOUZINA : CAISSONS BAS LATTE MELANINE BLANC (Page 1) ---
     { id: 'fw_bas_1000_evier', label: 'CAISSON BAS 700*1000*580 LATTE BLANC EVIER', category: 'caissons_bas', defaultWidthCm: 100, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 649, priceTtc: 649, priceHt: 540.83, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_bas_1000', label: 'CAISSON BAS 700*1000*580 LATTE BLANC', category: 'caissons_bas', defaultWidthCm: 100, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1162, priceTtc: 1162, priceHt: 968.33, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_bas_1100', label: 'CAISSON BAS 700*1100*580 LATTE BLANC', category: 'caissons_bas', defaultWidthCm: 110, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1304, priceTtc: 1304, priceHt: 1086.67, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
@@ -162,7 +167,7 @@ export const DEFAULT_TARIFFS: TariffCatalog = {
     { id: 'fw_bas_angle_c', label: 'CAISSON BAS 700*930*930*580 LATTE BLANC EN C', category: 'caissons_bas', defaultWidthCm: 93, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1577, priceTtc: 1577, priceHt: 1314.17, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_bas_angle_l', label: 'CAISSON BAS 700*930*930*580 LATTE BLANC EN L', category: 'caissons_bas', defaultWidthCm: 93, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1660, priceTtc: 1660, priceHt: 1383.33, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_bas_coin_ferme', label: 'CAISSON BAS COIN FERME / كوان مسدود 700*1000*580', category: 'caissons_bas', defaultWidthCm: 100, defaultHeightCm: 70, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1450, priceTtc: 1450, priceHt: 1208.33, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
-    // --- FANCY WOOD : COLONNES & SEMI-COLONNES LATTE MELANINE BLANC (Page 1) ---
+    // --- SK KOUZINA : COLONNES & SEMI-COLONNES LATTE MELANINE BLANC (Page 1) ---
     { id: 'fw_col_2200', label: 'CAISSON COLONNE 2200*600*580 LATTE BLANC', category: 'colonnes', defaultWidthCm: 60, defaultHeightCm: 220, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 2900, priceTtc: 2900, priceHt: 2416.67, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_col_four_2000', label: 'CAISSON COLONNE FOUR 2000*600*580 LATTE BLANC', category: 'colonnes', defaultWidthCm: 60, defaultHeightCm: 200, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1733, priceTtc: 1733, priceHt: 1444.17, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_col_four_2200', label: 'CAISSON COLONNE FOUR 2200*600*580 LATTE BLANC', category: 'colonnes', defaultWidthCm: 60, defaultHeightCm: 220, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 2800, priceTtc: 2800, priceHt: 2333.33, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
@@ -170,7 +175,7 @@ export const DEFAULT_TARIFFS: TariffCatalog = {
     { id: 'fw_col_four_mo_2200', label: 'CAISSON COLONNE FOUR MICRO ONDE 2200*600*580 LATTE BLANC', category: 'colonnes', defaultWidthCm: 60, defaultHeightCm: 220, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 2800, priceTtc: 2800, priceHt: 2333.33, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_semi_col_1300', label: 'CAISSON SEMI COLONNE 1300*600*580 LATTE BLANC', category: 'colonnes', defaultWidthCm: 60, defaultHeightCm: 130, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 1383, priceTtc: 1383, priceHt: 1152.5, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_col_2000', label: 'CAISSON COLONNE 2000*600*580 LATTE BLANC', category: 'colonnes', defaultWidthCm: 60, defaultHeightCm: 200, defaultDepthCm: 58, pricingMode: 'unite', basePriceAtelier: 2438, priceTtc: 2438, priceHt: 2031.67, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
-    // --- FANCY WOOD : CAISSONS HAUTS LATTE MELANINE BLANC (Page 2) ---
+    // --- SK KOUZINA : CAISSONS HAUTS LATTE MELANINE BLANC (Page 2) ---
     { id: 'fw_haut_350_900', label: 'CAISSON HAUT 350*900*330 LATTE BLANC', category: 'caissons_hauts', defaultWidthCm: 90, defaultHeightCm: 35, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 402, priceTtc: 402, priceHt: 335, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_haut_400_600', label: 'CAISSON HAUT 400*600*330 LATTE BLANC', category: 'caissons_hauts', defaultWidthCm: 60, defaultHeightCm: 40, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 327, priceTtc: 327, priceHt: 272.5, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
     { id: 'fw_haut_400_900', label: 'CAISSON HAUT 400*900*330 LATTE BLANC', category: 'caissons_hauts', defaultWidthCm: 90, defaultHeightCm: 40, defaultDepthCm: 33, pricingMode: 'unite', basePriceAtelier: 402, priceTtc: 402, priceHt: 335, defaultMaterialId: 'mat_latte_blanc', imageUrl: SAMPLE_PRODUCT_IMAGES.caisson },
@@ -953,6 +958,12 @@ const LEGACY_BLAUER_PLACEHOLDER_IDS = new Set([
   'bl_porte_cravates',
 ]);
 
+export function replaceLegacyBrandText(text: string): string {
+  return text
+    .replace(/\(\s*Fancy\s+Wood\s*\)/gi, '(SK KOUZINA)')
+    .replace(/Fancy\s+Wood/gi, 'SK KOUZINA');
+}
+
 export function mergeDefaultTariffImages(saved: TariffCatalog): TariffCatalog {
   const mergeList = <T extends { id: string; imageUrl?: string }>(
     list: T[],
@@ -965,7 +976,11 @@ export function mergeDefaultTariffImages(saved: TariffCatalog): TariffCatalog {
     });
 
   // Materials: ensure core & configurator finish materials exist without overwriting edited prices
-  const savedMaterials = saved.materials ?? [];
+  const savedMaterials = (saved.materials ?? []).map((m) => ({
+    ...m,
+    label: replaceLegacyBrandText(m.label),
+    description: m.description ? replaceLegacyBrandText(m.description) : m.description,
+  }));
   const existingIds = new Set(savedMaterials.map((m) => m.id));
   const missingDefaults = DEFAULT_TARIFFS.materials.filter(
     (m) => !existingIds.has(m.id)
@@ -973,11 +988,11 @@ export function mergeDefaultTariffImages(saved: TariffCatalog): TariffCatalog {
   const combinedMaterials = [...savedMaterials, ...missingDefaults];
   const mergedMaterials = mergeList(combinedMaterials, DEFAULT_TARIFFS.materials);
 
-  // Caissons: upgrade legacy mock presets to the 51 official Fancy Wood presets
+  // Caissons: upgrade legacy mock presets to the 51 official SK KOUZINA presets
   const savedCaissons = saved.caissonPresets ?? [];
-  const hasFancyWood = savedCaissons.some((p) => p.id.startsWith('fw_'));
+  const hasCatalogPresets = savedCaissons.some((p) => p.id.startsWith('fw_'));
   let mergedCaissons: TariffCatalog['caissonPresets'];
-  if (!hasFancyWood) {
+  if (!hasCatalogPresets) {
     const customOrDressing = savedCaissons.filter(
       (p) =>
         !LEGACY_CAISSON_PLACEHOLDER_IDS.has(p.id) &&
@@ -1224,7 +1239,7 @@ export function createSampleDevis(tariffs: TariffCatalog = DEFAULT_TARIFFS): Dev
       validityDays: 15,
       paymentTerms: '50% à la commande · 30% à la livraison · 20% à la fin de pose',
       deliveryDelay: '20 à 25 jours ouvrables après validation des mesures',
-      clientNotes: 'Cuisine en L avec îlot central, caissons Latté Mélaminé Blanc Fancy Wood, façades laqué mat et quartz blanc.',
+      clientNotes: 'Cuisine en L avec îlot central, caissons Latté Mélaminé Blanc SK KOUZINA, façades laqué mat et quartz blanc.',
     },
     caissons: [
       {
@@ -1480,3 +1495,41 @@ export function createEmptyDevis(tariffs: TariffCatalog = DEFAULT_TARIFFS): Devi
     advancePaidMad: 0,
   };
 }
+
+export function createBlankSubscriberTariffs(
+  base: TariffCatalog = DEFAULT_TARIFFS
+): TariffCatalog {
+  return {
+    ...base,
+    workshopName: '',
+    workshopSubtitle: '',
+    workshopAddress: '',
+    workshopPhone: '',
+    workshopEmail: '',
+    workshopIce: '',
+    workshopLogoUrl: '',
+    artisanFullName: '',
+    workshopCity: '',
+    subscriptionFormula: '200 DH/mois',
+    contractConditions: '',
+  };
+}
+
+export function createBlankSubscriberDevis(tariffs: TariffCatalog): DevisDocument {
+  const empty = createEmptyDevis(tariffs);
+  return {
+    ...empty,
+    client: {
+      ...empty.client,
+      name: '',
+      phone: '',
+      address: '',
+      reference: empty.client.reference,
+      paymentTerms: '50% تسبيق عند الطلب و50% عند التسليم',
+      deliveryDelay: '',
+      clientNotes: '',
+    },
+    contract: createEmptyContract(),
+  };
+}
+

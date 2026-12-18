@@ -92,34 +92,118 @@ function detectWorkTypeInLine(lineLower: string, fallback: WorkType): WorkType {
   if (/(niche|نيش)/i.test(lineLower)) return 'niche';
   if (/(dressing|دريسينغ)/i.test(lineLower)) return 'dressing';
   if (/(placard|بلاكار)/i.test(lineLower)) return 'placard';
-  if (/(cuisine|caisson|haut|bas|colonne|مطبخ|صندوق|سفلي|علوي)/i.test(lineLower)) {
+  if (
+    /(cuisine|caisson|haut|bas|colonne|plaque|evier|évier|coin|normal|مطبخ|صندوق|سفلي|علوي|فوق|بلاك|ليفي|حوض|كوان|عادي)/i.test(
+      lineLower
+    )
+  ) {
     return 'cuisine';
   }
   return fallback;
 }
 
-function detectVariantHint(lineLower: string): ScanVariantHint {
+function detectCategoryInLine(
+  lineLower: string,
+  wt: WorkType,
+  heightMm: number,
+  depthMm: number
+): CaissonCategory {
+  if (wt === 'niche') return 'niche';
+  if (wt === 'dressing') return 'dressing';
+  if (wt === 'placard') return 'placard';
+  if (/(colonne|semi[\s._-]*col|عمود)/i.test(lineLower) || heightMm >= 1200) {
+    return 'colonnes';
+  }
+  if (
+    /(haut|فوق|علوي)/i.test(lineLower) ||
+    depthMm <= 420 ||
+    heightMm <= 450
+  ) {
+    return 'caissons_hauts';
+  }
+  return 'caissons_bas';
+}
+
+function detectVariantHint(lineLower: string, widthCmOrMm?: number): ScanVariantHint {
   if (/coin[\s._-]*c|en[\s._-]*c/i.test(lineLower)) return 'coin_c';
-  if (/coin[\s._-]*l?|en[\s._-]*l/i.test(lineLower)) return 'coin_l';
+  if (/coin[\s._-]*l?|en[\s._-]*l|كوان/i.test(lineLower)) return 'coin_l';
   if (/micro[\s._-]*onde|four[\s._-]*mo/i.test(lineLower)) return 'colonne_four_mo';
   if (/colonne[\s._-]*four/i.test(lineLower)) return 'colonne_four';
   if (/semi[\s._-]*col/i.test(lineLower)) return 'semi_colonne';
   if (/\bnormal\b|عادي/i.test(lineLower)) return 'standard';
-  if (/evier|évier|حوض/i.test(lineLower)) return 'evier';
+  if (/evier|évier|ليفي|حوض/i.test(lineLower)) return 'evier';
   if (/plaque|بلاك/i.test(lineLower)) return 'plaque';
   if (/four|فرن/i.test(lineLower)) return 'four';
+  if (widthCmOrMm !== undefined && (Math.round(widthCmOrMm) === 63 || Math.round(widthCmOrMm) === 630)) {
+    return 'coin_l';
+  }
   return 'standard';
 }
 
 function cleanTextLabel(line: string): string {
   return line
     .replace(/(?:qt[eé]?|qty|quantit[eé]|الكمية)\s*[:=]?\s*\d+/gi, ' ')
+    .replace(/^\s*\d+\s*[xX×*]\s+(?=\d)/, ' ')
     .replace(/[—–-]\s*\d+\s*(?:pcs|pc|pi[eè]ces?|u\b|قطعة|قطع)?\s*$/gi, ' ')
     .replace(/\d+(?:\.\d+)?\s*(?:mm|cm|m(?![a-zA-Z]))?/gi, ' ')
     .replace(/[×xX*•·|/:=(),—–]+/g, ' ')
     .replace(/\s-\s/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function extractFlexibleQuantity(normalizedLine: string): {
+  explicitQty: number | null;
+  workingLine: string;
+} {
+  let explicitQty: number | null = null;
+  let workingLine = normalizedLine;
+
+  const explicitPrefix = workingLine.match(
+    /(?:qt[eé]?|qty|quantit[eé]|الكمية)\s*[:=]?\s*(\d+)/i
+  );
+  if (explicitPrefix) {
+    explicitQty = Math.max(1, Math.min(500, Math.round(Number(explicitPrefix[1]))));
+    workingLine = workingLine.replace(explicitPrefix[0], ' ');
+    return { explicitQty, workingLine };
+  }
+
+  const prefixXMatch = workingLine.match(/^\s*(\d+)\s*[xX×*]\s+(?=\d)/);
+  if (prefixXMatch) {
+    explicitQty = Math.max(1, Math.min(500, Math.round(Number(prefixXMatch[1]))));
+    workingLine = workingLine.slice(prefixXMatch[0].length);
+    return { explicitQty, workingLine };
+  }
+
+  const unitQtyMatch = workingLine.match(/(\d+)\s*(?:pcs|pc|pi[eè]ces?|u\b|قطعة|قطع)/i);
+  if (unitQtyMatch) {
+    explicitQty = Math.max(1, Math.min(500, Math.round(Number(unitQtyMatch[1]))));
+    workingLine = workingLine.replace(unitQtyMatch[0], ' ');
+    return { explicitQty, workingLine };
+  }
+
+  const arabicPrefixQty = workingLine.match(/(?:قطع|عدد)\s*[:=]?\s*(\d+)/i);
+  if (arabicPrefixQty) {
+    explicitQty = Math.max(1, Math.min(500, Math.round(Number(arabicPrefixQty[1]))));
+    workingLine = workingLine.replace(arabicPrefixQty[0], ' ');
+    return { explicitQty, workingLine };
+  }
+
+  const trailingDashQty = workingLine.match(/[—–=]\s*(\d+)\s*$/);
+  if (trailingDashQty) {
+    explicitQty = Math.max(1, Math.min(500, Math.round(Number(trailingDashQty[1]))));
+    workingLine = workingLine.slice(0, trailingDashQty.index).trim();
+    return { explicitQty, workingLine };
+  }
+
+  const trailingXQty = workingLine.match(/(?:\s|^)[xX×*]\s*(\d+)\s*$/);
+  if (trailingXQty) {
+    explicitQty = Math.max(1, Math.min(500, Math.round(Number(trailingXQty[1]))));
+    workingLine = workingLine.slice(0, trailingXQty.index).trim();
+    return { explicitQty, workingLine };
+  }
+
+  return { explicitQty, workingLine };
 }
 
 export function parseTextCuttingList(
@@ -143,33 +227,7 @@ export function parseTextCuttingList(
     const normalized = normalizeNumericLine(origLine);
     const lower = normalized.toLowerCase();
 
-    // Extract explicit quantity if written e.g. "qte: 4", "6 pcs", "— 6 pcs", "x6", "— 6" at end
-    let explicitQty: number | null = null;
-    let workingLine = normalized;
-
-    const explicitPrefix = workingLine.match(
-      /(?:qt[eé]?|qty|quantit[eé]|الكمية)\s*[:=]?\s*(\d+)/i
-    );
-    if (explicitPrefix) {
-      explicitQty = Math.max(1, Math.min(500, Math.round(Number(explicitPrefix[1]))));
-      workingLine = workingLine.replace(explicitPrefix[0], ' ');
-    } else {
-      const unitQtyMatch = workingLine.match(/(\d+)\s*(?:pcs|pc|pi[eè]ces?|u\b|قطعة|قطع)/i);
-      if (unitQtyMatch) {
-        explicitQty = Math.max(1, Math.min(500, Math.round(Number(unitQtyMatch[1]))));
-        workingLine = workingLine.replace(unitQtyMatch[0], ' ');
-      } else {
-        const trailingDashQty = workingLine.match(/[—–=]\s*(\d+)\s*$/);
-        const trailingXQty = workingLine.match(/\s[xX*]\s*(\d+)\s*$/);
-        if (trailingDashQty) {
-          explicitQty = Math.max(1, Math.min(500, Math.round(Number(trailingDashQty[1]))));
-          workingLine = workingLine.slice(0, trailingDashQty.index).trim();
-        } else if (trailingXQty) {
-          explicitQty = Math.max(1, Math.min(500, Math.round(Number(trailingXQty[1]))));
-          workingLine = workingLine.slice(0, trailingXQty.index).trim();
-        }
-      }
-    }
+    const { explicitQty, workingLine } = extractFlexibleQuantity(normalized);
 
     const tokens = extractNumberTokens(workingLine);
     if (tokens.length < 2) {
@@ -181,7 +239,7 @@ export function parseTextCuttingList(
     const wt = detectWorkTypeInLine(lower, options.workTypeHint);
     const rules = WORK_TYPE_RULES[wt];
     const hasStructureKeyword =
-      /(caisson|normal|عادي|niche|dressing|placard|colonne|coin|evier|évier|four|plaque|cuisine|couliss|منزلق|سكة|صندوق|نيش|دريسينغ|بلاكار|عمود)/i.test(
+      /(caisson|normal|عادي|niche|dressing|placard|colonne|coin|evier|évier|four|plaque|cuisine|haut|bas|couliss|منزلق|سكة|صندوق|نيش|دريسينغ|بلاكار|عمود|فوق|علوي|سفلي|بلاك|ليفي|حوض|كوان|السبعين)/i.test(
         lower
       );
     const hasPieceKeyword =
@@ -195,12 +253,6 @@ export function parseTextCuttingList(
     } else if (options.mode === 'structures') {
       effectiveMode = 'structures';
     } else {
-      // Auto mode:
-      // - 2 numbers => direct piece (L x l)
-      // - structure keywords => structure (H x L x P)
-      // - piece keywords => direct piece
-      // - 3 numbers where first <= 29 (e.g. "10 x 80 x 33") => direct piece (Qty x L x l)
-      // - 3 or 4 numbers where first >= 30 (e.g. "70 60 58" or "70 70 60 58") => structure (H x L x P)
       if (hasStructureKeyword) {
         effectiveMode = 'structures';
       } else if (hasPieceKeyword || tokens.length === 2) {
@@ -221,7 +273,6 @@ export function parseTextCuttingList(
 
       if (tokens.length >= 3 && explicitQty === null) {
         const [t1, t2, t3] = tokens;
-        // Prefer Qty x L x l (e.g. "10 x 80 x 33") unless last token looks like small qty and first is big dim
         if (t1.value > 50 && !t3.unit && t3.value <= 30) {
           lengthMm = convertValueToMm(t1.value, t1.unit);
           widthMm = convertValueToMm(t2.value, t2.unit);
@@ -261,7 +312,6 @@ export function parseTextCuttingList(
       if (explicitQty === null && !tokens[3].unit && tokens[3].value <= 25) {
         qty = Math.max(1, Math.min(100, Math.round(tokens[3].value)));
       } else if (tokens[0].value === tokens[1].value) {
-        // Carpenter double-dimension shorthand like "70 70 60 58 — 6 pcs" -> H=70, L=60, P=58
         hTok = tokens[0];
         lTok = tokens[2];
         pTok = tokens[3];
@@ -272,7 +322,11 @@ export function parseTextCuttingList(
 
     const heightMm = convertValueToMm(hTok.value, hTok.unit);
     const widthMm = convertValueToMm(lTok.value, lTok.unit);
-    const depthMm = pTok ? convertValueToMm(pTok.value, pTok.unit) : rules.defaultDepthMm;
+    const isHautKeyword = /(haut|فوق|علوي)/i.test(lower);
+    const inferredDefaultDepth = isHautKeyword ? 330 : rules.defaultDepthMm;
+    const depthMm = pTok ? convertValueToMm(pTok.value, pTok.unit) : inferredDefaultDepth;
+    const category = detectCategoryInLine(lower, wt, heightMm, depthMm);
+    const variant = detectVariantHint(lower, widthMm);
 
     let backType: BackType =
       options.defaultBackType ?? (wt === 'niche' ? 'none' : 'hdf_5mm');
@@ -297,23 +351,40 @@ export function parseTextCuttingList(
       : wt === 'niche' && widthMm >= 1400
         ? 1
         : 0;
+
+    const effectiveLabelForRules =
+      variant === 'coin_l' && !/(coin|en\s*l|كوان)/i.test(lower)
+        ? `${origLine} COIN L`
+        : origLine;
+
     const shelfCount = shelfMatch
       ? Math.min(40, Math.max(0, Number(shelfMatch[1])))
       : getDefaultShelfCountByHeight(heightMm, {
-          category: rules.defaultCategory,
-          label: origLine,
+          category,
+          label: effectiveLabelForRules,
         });
 
     const topStyle: 'plafond' | 'traverses' = getDefaultTopStyleForCaisson({
-      category: rules.defaultCategory,
-      label: origLine,
+      category,
+      label: effectiveLabelForRules,
+      caissonShape: variant === 'coin_l' ? 'angle_l' : undefined,
     });
 
+    const fallbackPrefix =
+      variant === 'coin_l'
+        ? 'COIN L'
+        : variant === 'plaque'
+          ? 'CAISSON PLAQUE'
+          : variant === 'evier'
+            ? 'CAISSON ÉVIER'
+            : category === 'caissons_hauts'
+              ? 'CAISSON HAUT'
+              : rules.labelFr.toUpperCase();
+
     structures.push({
-      label:
-        textLabel
-          ? `${textLabel.toUpperCase()} (${heightMm}×${widthMm}×${depthMm})`
-          : `${rules.labelFr.toUpperCase()} ${heightMm}×${widthMm}×${depthMm}`,
+      label: textLabel
+        ? `${textLabel.toUpperCase()}${variant === 'coin_l' && !/(coin|en\s*l|كوان)/i.test(textLabel) ? ' COIN L' : ''} (${heightMm}×${widthMm}×${depthMm})`
+        : `${fallbackPrefix} ${heightMm}×${widthMm}×${depthMm}`,
       workType: wt,
       heightMm: Math.max(50, Math.min(4500, heightMm)),
       widthMm: Math.max(50, Math.min(4500, widthMm)),
@@ -343,46 +414,36 @@ export function parseTextToCaissonItems(rawText: string): ScannedCaissonItem[] {
     const normalized = normalizeNumericLine(origLine);
     const lower = normalized.toLowerCase();
 
-    let qty = 1;
-    let working = normalized;
+    const { explicitQty, workingLine } = extractFlexibleQuantity(normalized);
+    let qty = explicitQty ?? 1;
 
-    const prefixQty = working.match(/^\s*(\d+)\s*[xX*]\s+(?=\d)/);
-    if (prefixQty) {
-      qty = Math.max(1, Math.min(100, Math.round(Number(prefixQty[1]))));
-      working = working.slice(prefixQty[0].length);
-    } else {
-      const explicitQty = working.match(
-        /(?:qt[eé]?|qty|الكمية)\s*[:=]?\s*(\d+)/i
-      );
-      if (explicitQty) {
-        qty = Math.max(1, Math.min(100, Math.round(Number(explicitQty[1]))));
-        working = working.replace(explicitQty[0], ' ');
-      }
-    }
-
-    const tokens = extractNumberTokens(working);
+    const tokens = extractNumberTokens(workingLine);
     if (tokens.length < 2) continue;
+
+    if (tokens.length >= 4 && explicitQty === null && !tokens[3].unit && tokens[3].value <= 25) {
+      qty = Math.max(1, Math.min(100, Math.round(tokens[3].value)));
+    }
 
     const heightCm = Math.max(10, Math.min(300, convertValueToCm(tokens[0].value, tokens[0].unit)));
     const widthCm = Math.max(10, Math.min(300, convertValueToCm(tokens[1].value, tokens[1].unit)));
+    const isHautHint = /(haut|فوق|علوي)/i.test(lower);
     const depthCm =
       tokens.length >= 3
         ? Math.max(10, Math.min(150, convertValueToCm(tokens[2].value, tokens[2].unit)))
-        : heightCm >= 120
-          ? 58
-          : 33;
+        : isHautHint
+          ? 33
+          : heightCm >= 120
+            ? 58
+            : 58;
 
-    const variantHint = detectVariantHint(lower);
+    const variantHint = detectVariantHint(lower, widthCm);
 
     let categoryHint: CaissonCategory = 'caissons_bas';
     if (/(dressing|دريسينغ|placard|بلاكار)/i.test(lower)) {
       categoryHint = 'dressing';
-    } else if (
-      /(colonne|semi[\s._-]*col|عمود)/i.test(lower) ||
-      heightCm >= 120
-    ) {
+    } else if (/(colonne|semi[\s._-]*col|عمود)/i.test(lower) || heightCm >= 120) {
       categoryHint = 'colonnes';
-    } else if (/(haut|علوي)/i.test(lower) || depthCm <= 42 || heightCm <= 45) {
+    } else if (isHautHint || depthCm <= 42 || heightCm <= 45) {
       categoryHint = 'caissons_hauts';
     }
 

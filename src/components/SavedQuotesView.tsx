@@ -13,6 +13,7 @@ interface SavedQuotesViewProps {
   savedQuotes: DevisDocument[];
   currentQuoteId: string;
   tariffs: TariffCatalog;
+  isAdmin?: boolean;
   onLoadQuote: (quote: DevisDocument) => void;
   onDuplicateQuote: (quote: DevisDocument) => void;
   onDeleteQuote: (id: string) => void;
@@ -31,6 +32,7 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
   savedQuotes,
   currentQuoteId,
   tariffs,
+  isAdmin = false,
   onLoadQuote,
   onDuplicateQuote,
   onDeleteQuote,
@@ -86,7 +88,12 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
             )}
           </div>
           <h1 className="text-2xl font-semibold text-[#1C1B18] mt-1">
-            {t('Historique & CRM Projets SK KOUZINA', 'السجل وإدارة مشاريع الزبائن — SK KOUZINA')}
+            {tariffs.workshopName
+              ? t(
+                  `Historique & CRM Projets · ${tariffs.workshopName}`,
+                  `السجل وإدارة مشاريع الزبائن — ${tariffs.workshopName}`
+                )
+              : t('Historique & CRM Projets', 'السجل وإدارة مشاريع الزبائن')}
           </h1>
         </div>
 
@@ -179,7 +186,9 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
                   <th className="py-3 px-4">{t('Projet & Date', 'المشروع والتاريخ')}</th>
                   <th className="py-3 px-4">{t('Statut CRM', 'حالة المشروع')}</th>
                   <th className="py-3 px-4 text-end">{t('Total & Encaissé', 'المجموع والمدفوع')}</th>
-                  <th className="py-3 px-4 text-end">{t('Bénéfice Net', 'الربح الصافي')}</th>
+                  {isAdmin && (
+                    <th className="py-3 px-4 text-end">{t('Bénéfice Net', 'الربح الصافي')}</th>
+                  )}
                   <th className="py-3 px-4 text-end">{t('Actions', 'إجراءات')}</th>
                 </tr>
               </thead>
@@ -265,6 +274,7 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
                         </div>
                       </td>
 
+                      {isAdmin && (
                       <td className="py-3 px-4 text-end align-top whitespace-nowrap">
                         <div
                           className={`font-mono text-xs font-bold tabular-nums ${
@@ -278,6 +288,7 @@ export const SavedQuotesView: React.FC<SavedQuotesViewProps> = ({
                           {prof.netMarginPercent.toFixed(1)}%
                         </div>
                       </td>
+                      )}
 
                       <td className="py-3 px-4 text-end whitespace-nowrap align-top">
                         {confirmDeleteId === item.id ? (

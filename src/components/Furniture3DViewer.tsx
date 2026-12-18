@@ -1389,14 +1389,21 @@ export const Furniture3DViewer = forwardRef<
         ctx.font = 'bold 28px Georgia, serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('SK', 80, 65);
+        const initials = (meta.workshopName || 'AT')
+          .trim()
+          .split(/\s+/)
+          .map((w) => w[0] || '')
+          .join('')
+          .slice(0, 2)
+          .toUpperCase() || 'AT';
+        ctx.fillText(initials, 80, 65);
 
         // Workshop Brand Name & Subtitle
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
         ctx.fillStyle = '#FFFFFF';
         ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
-        ctx.fillText(meta.workshopName || 'SK KOUZINA', 134, 58);
+        ctx.fillText(meta.workshopName || 'ATELIER SUR MESURE', 134, 58);
 
         ctx.fillStyle = '#D4AF37';
         ctx.font = '600 16px system-ui, -apple-system, sans-serif';
@@ -1469,7 +1476,9 @@ export const Furniture3DViewer = forwardRef<
         ctx.fillStyle = '#D4AF37';
         ctx.font = 'bold 18px system-ui, sans-serif';
         ctx.fillText(
-          meta.workshopPhone ? `Tél: ${meta.workshopPhone}` : 'SK KOUZINA Atelier',
+          meta.workshopPhone
+            ? `Tél: ${meta.workshopPhone}`
+            : meta.workshopName || 'Atelier Sur Mesure',
           outW - 44,
           footY + 56
         );

@@ -905,8 +905,8 @@ export const Configurator2DModal: React.FC<Configurator2DModalProps> = ({
       dimensionsText: `H ${safeH} × L ${safeL} × P ${safeP} mm · Ep. ${E}mm`,
       finishText,
       hardwareText: hwParts.join(' · '),
-      workshopName: tariffs.workshopName || 'SK KOUZINA',
-      workshopSubtitle: tariffs.workshopSubtitle || 'Cuisine & Dressing sur mesure',
+      workshopName: tariffs.workshopName?.trim() || 'ATELIER SUR MESURE',
+      workshopSubtitle: tariffs.workshopSubtitle?.trim() || 'Cuisine & Dressing sur mesure',
       workshopPhone: tariffs.workshopPhone || '',
     };
   };

@@ -8,6 +8,7 @@ import {
   TariffCatalog,
 } from '../types/devis';
 import { useLanguage } from '../utils/i18n';
+import { SignatureAccentBar, SignatureColorDot } from './SignatureAccent';
 
 interface ContractViewProps {
   devis: DevisDocument;
@@ -15,6 +16,10 @@ interface ContractViewProps {
   totalClientNetToPay: number;
   advancePaidMad?: number;
   remainingToPayMad?: number;
+  canExportHtml?: boolean;
+  subscriberAccentColor?: string;
+  subscriberLabel?: string;
+  onVerifyBeforeSensitiveAction?: () => Promise<boolean>;
   onUpdate: React.Dispatch<React.SetStateAction<DevisDocument>>;
   onBackToCalculator: () => void;
 }
@@ -27,6 +32,90 @@ const FORME_AR_LABELS: Record<Exclude<ContractForme, ''>, string> = {
   droite: 'مطبخ مستقيم',
   dressing: 'خزانة ملابس (Dressing)',
 };
+
+const PROJECT_TYPE_AR_LABELS: Record<string, string> = {
+  'Cuisine sur mesure': 'مطبخ حسب القياس',
+  'Dressing sur mesure': 'دريسينغ حسب القياس',
+  'Placard sur mesure': 'بلاكار حسب القياس',
+  'Niche sur mesure': 'نيش حسب القياس',
+  'Cuisine & Dressing': 'مطبخ ودريسينغ حسب القياس',
+};
+
+const DEFAULT_ARTICLE4_AR = '50% تسبيق عند الطلب و50% عند التسليم';
+
+export function cleanMaterialsText(input: string): string {
+  if (!input) return '';
+  let out = input
+    .replace(
+      /(الهياكل|الواجهات والأبواب|سطح العمل|التثبيت|إكسسوارات BLAUER)\s*\(([^]*?)\)(?=\s*(?:-\s|$))/g,
+      '$1: $2'
+    )
+    .replace(/\(\(+/g, '(');
+
+  let depth = 0;
+  let balanced = '';
+  for (const ch of out) {
+    if (ch === '(') {
+      depth += 1;
+      balanced += ch;
+    } else if (ch === ')') {
+      if (depth > 0) {
+        depth -= 1;
+        balanced += ch;
+      }
+    } else {
+      balanced += ch;
+    }
+  }
+  if (depth > 0) {
+    balanced += ')'.repeat(depth);
+  }
+
+  out = balanced.trim().replace(/^\(([^()]*\([^()]+\)[^()]*)\)$/, '$1');
+  return out.trim();
+}
+
+function renderBidiSafeText(text: string): React.ReactNode {
+  if (!text) return null;
+  const tokenRegex =
+    /([A-Za-z0-9\u00C0-\u024F]+(?:[A-Za-z0-9\u00C0-\u024F\s.,:/+%'-]*(?:\([^()]*\))?[A-Za-z0-9\u00C0-\u024F%)]*)?)/g;
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    const start = match.index;
+    const rawMatch = match[0];
+    const trimmed = rawMatch.trim();
+    if (!trimmed) continue;
+
+    const leadingSpaces = rawMatch.slice(0, rawMatch.indexOf(trimmed));
+    const trailingSpaces = rawMatch.slice(rawMatch.indexOf(trimmed) + trimmed.length);
+
+    if (start > lastIndex) {
+      parts.push(text.slice(lastIndex, start));
+    }
+    if (leadingSpaces) {
+      parts.push(leadingSpaces);
+    }
+    parts.push(
+      <bdi key={`ltr_${keyIdx++}`} dir="ltr" className="inline-block">
+        {trimmed}
+      </bdi>
+    );
+    if (trailingSpaces) {
+      parts.push(trailingSpaces);
+    }
+    lastIndex = start + rawMatch.length;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+
+  return parts.length > 0 ? parts : text;
+}
 
 function translateStageToArabic(rawStage: string): string {
   const stage = rawStage.trim();
@@ -54,15 +143,20 @@ function formatAmountNumber(value: number): string {
   }).format(safe);
 }
 
-export function formatArabicPaymentModalities(
+interface ParsedPaymentSegment {
+  pctLabel: string;
+  stageAr: string;
+  amount: number;
+}
+
+function parseArabicPaymentModalities(
   paymentTerms: string,
   totalAmount: number
-): string {
-  const clean = (paymentTerms || '').trim();
-  if (!clean) return '';
+): ParsedPaymentSegment[] | null {
+  const clean = (paymentTerms || '').trim() || DEFAULT_ARTICLE4_AR;
 
   const segments = clean
-    .split(/\s*[·+;/|]\s*|\s+-\s+/)
+    .split(/\s*[·+;/|،]\s*|\s+-\s+|\s+و(?=\d)/)
     .map((s) => s.trim())
     .filter(Boolean);
 
@@ -70,11 +164,11 @@ export function formatArabicPaymentModalities(
   for (const seg of segments) {
     const match = seg.match(/(\d+(?:[.,]\d+)?)\s*%/);
     if (!match) {
-      return clean;
+      return null;
     }
     const pct = Number(match[1].replace(',', '.'));
     if (!Number.isFinite(pct) || pct < 0) {
-      return clean;
+      return null;
     }
     const stageRaw = seg.replace(match[0], '').replace(/^[:\s-]+/, '').trim();
     parsed.push({
@@ -84,7 +178,7 @@ export function formatArabicPaymentModalities(
     });
   }
 
-  if (parsed.length === 0) return clean;
+  if (parsed.length === 0) return null;
 
   const roundedTotal = Math.max(0, Math.round(Number.isFinite(totalAmount) ? totalAmount : 0));
   const sumPct = parsed.reduce((acc, p) => acc + p.pct, 0);
@@ -96,12 +190,29 @@ export function formatArabicPaymentModalities(
     amounts[amounts.length - 1] = Math.max(0, amounts[amounts.length - 1] + diff);
   }
 
+  return parsed.map((item, idx) => ({
+    pctLabel: item.pctLabel,
+    stageAr: item.stageAr,
+    amount: amounts[idx],
+  }));
+}
+
+export function formatArabicPaymentModalities(
+  paymentTerms: string,
+  totalAmount: number
+): string {
+  const clean = (paymentTerms || '').trim() || DEFAULT_ARTICLE4_AR;
+  const parsed = parseArabicPaymentModalities(clean, totalAmount);
+  if (!parsed) return clean;
+  const hasTotal = Number.isFinite(totalAmount) && Math.round(totalAmount) > 0;
   return parsed
-    .map((item, idx) => {
+    .map((item) => {
       const stagePart = item.stageAr ? ` ${item.stageAr}` : '';
-      return `${item.pctLabel}%${stagePart} (${formatAmountNumber(amounts[idx])} درهم)`;
+      return hasTotal
+        ? `${item.pctLabel}%${stagePart} (${formatAmountNumber(item.amount)} درهم)`
+        : `${item.pctLabel}%${stagePart}`;
     })
-    .join('، و');
+    .join(' و');
 }
 
 export function buildMaterialsSummaryFromDevis(
@@ -114,12 +225,12 @@ export function buildMaterialsSummaryFromDevis(
     const caissonMats = Array.from(
       new Set(
         devis.caissons
-          .map((c) => tariffs.materials.find((m) => m.id === c.materialId)?.label)
+          .map((c) => cleanMaterialsText(tariffs.materials.find((m) => m.id === c.materialId)?.label ?? ''))
           .filter((v): v is string => Boolean(v))
       )
     );
     if (caissonMats.length > 0) {
-      parts.push(`الهياكل (${caissonMats.join(' / ')})`);
+      parts.push(`الهياكل: ${caissonMats.join(' / ')}`);
     }
   }
 
@@ -127,19 +238,19 @@ export function buildMaterialsSummaryFromDevis(
     const doorMats = Array.from(
       new Set(
         devis.doors
-          .map((d) => tariffs.materials.find((m) => m.id === d.materialId)?.label)
+          .map((d) => cleanMaterialsText(tariffs.materials.find((m) => m.id === d.materialId)?.label ?? ''))
           .filter((v): v is string => Boolean(v))
       )
     );
     if (doorMats.length > 0) {
-      parts.push(`الواجهات والأبواب (${doorMats.join(' / ')})`);
+      parts.push(`الواجهات والأبواب: ${doorMats.join(' / ')}`);
     }
   }
 
   if (devis.marble.enabled) {
     const marble = tariffs.marbles.find((m) => m.id === devis.marble.marbleId);
     if (marble) {
-      parts.push(`سطح العمل (${marble.label})`);
+      parts.push(`سطح العمل: ${cleanMaterialsText(marble.label)}`);
     }
   }
 
@@ -155,13 +266,13 @@ export function buildMaterialsSummaryFromDevis(
     const hw: string[] = ['مفصلات هيدروليك'];
     if (devis.hingeExtras.verinQty > 0) hw.push('جاك هيدروليك');
     if (devis.hingeExtras.coulisseQty > 0) hw.push('سكك تيليسكوب');
-    parts.push(`التثبيت (${hw.join('، ')})`);
+    parts.push(`التثبيت: ${hw.join('، ')}`);
   }
 
   if (devis.blauer.length > 0) {
     const blauerNames = Array.from(new Set(devis.blauer.map((b) => b.label).filter(Boolean)));
     if (blauerNames.length > 0) {
-      parts.push(`إكسسوارات BLAUER (${blauerNames.join('، ')})`);
+      parts.push(`إكسسوارات BLAUER: ${blauerNames.join('، ')}`);
     }
   }
 
@@ -174,6 +285,10 @@ export const ContractView: React.FC<ContractViewProps> = ({
   totalClientNetToPay,
   advancePaidMad,
   remainingToPayMad,
+  canExportHtml = false,
+  subscriberAccentColor,
+  subscriberLabel,
+  onVerifyBeforeSensitiveAction,
   onUpdate,
   onBackToCalculator,
 }) => {
@@ -198,16 +313,23 @@ export const ContractView: React.FC<ContractViewProps> = ({
     [devis, tariffs]
   );
 
-  const displayedMateriaux = contract.materiauxEdited
-    ? contract.materiaux
-    : autoMateriaux;
+  const displayedMateriaux = cleanMaterialsText(
+    contract.materiauxEdited ? contract.materiaux : autoMateriaux
+  );
 
   const formattedDate = useMemo(() => {
-    if (!devis.client.date) return '';
-    const d = new Date(devis.client.date);
-    if (Number.isNaN(d.getTime())) return devis.client.date;
+    const raw = devis.client.date || new Date().toISOString().slice(0, 10);
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return raw;
     return d.toLocaleDateString('fr-MA');
   }, [devis.client.date]);
+
+  const resolvedReference = useMemo(() => {
+    const existing = (devis.client.reference || '').trim();
+    if (existing) return existing;
+    const digits = String(devis.id || '').replace(/\D/g, '').slice(-3) || '001';
+    return `DEV-${new Date().getFullYear()}-${digits}`;
+  }, [devis.client.reference, devis.id]);
 
   const formattedTotal = useMemo(
     () => formatAmountNumber(totalClientNetToPay),
@@ -239,14 +361,37 @@ export const ContractView: React.FC<ContractViewProps> = ({
     [resolvedRemaining]
   );
 
-  const formattedModalites = useMemo(
-    () => formatArabicPaymentModalities(devis.client.paymentTerms, totalClientNetToPay),
-    [devis.client.paymentTerms, totalClientNetToPay]
+  const effectivePaymentTerms = (devis.client.paymentTerms || '').trim() || DEFAULT_ARTICLE4_AR;
+
+  const parsedModalites = useMemo(
+    () => parseArabicPaymentModalities(effectivePaymentTerms, totalClientNetToPay),
+    [effectivePaymentTerms, totalClientNetToPay]
   );
 
-  const formeLabelAr = contract.forme ? FORME_AR_LABELS[contract.forme] : '';
+  const formeLabelAr = useMemo(() => {
+    if (contract.forme) return FORME_AR_LABELS[contract.forme];
+    return PROJECT_TYPE_AR_LABELS[devis.client.projectType] || 'مطبخ حسب القياس';
+  }, [contract.forme, devis.client.projectType]);
 
-  const renderField = (value: string, isLtr = false) => {
+  const resolvedDelai = (contract.delai || '').trim() || (devis.client.deliveryDelay || '').trim();
+
+  const party2Identity = useMemo(
+    () =>
+      [tariffs.artisanFullName?.trim(), tariffs.workshopName?.trim()]
+        .filter(Boolean)
+        .join(' — '),
+    [tariffs.artisanFullName, tariffs.workshopName]
+  );
+
+  const cleanIce = useMemo(
+    () =>
+      (contract.ice || tariffs.workshopIce || '')
+        .replace(/^\s*ICE\s*:?\s*/i, '')
+        .trim(),
+    [contract.ice, tariffs.workshopIce]
+  );
+
+  const renderField = (value: string, isLtr = false, autoBidi = false) => {
     const trimmed = value.trim();
     if (!trimmed) {
       return (
@@ -255,17 +400,27 @@ export const ContractView: React.FC<ContractViewProps> = ({
         </span>
       );
     }
+    if (isLtr) {
+      return (
+        <bdi dir="ltr" className="font-semibold text-[#1C1B18] inline-block">
+          {trimmed}
+        </bdi>
+      );
+    }
     return (
-      <span
-        dir={isLtr ? 'ltr' : undefined}
-        className="font-semibold text-[#1C1B18] inline-block"
+      <bdi
+        dir={autoBidi ? 'auto' : undefined}
+        className="font-semibold text-[#1C1B18]"
       >
-        {trimmed}
-      </span>
+        {renderBidiSafeText(trimmed)}
+      </bdi>
     );
   };
 
   const handleDownloadHtml = async () => {
+    if (onVerifyBeforeSensitiveAction && !(await onVerifyBeforeSensitiveAction())) {
+      return;
+    }
     const articleEl = articleRef.current;
     if (!articleEl || exportingHtml) return;
     setExportingHtml(true);
@@ -293,7 +448,7 @@ export const ContractView: React.FC<ContractViewProps> = ({
           .replace(/"/g, '&quot;');
 
       const docTitle = escapeTitle(
-        `عقد اتفاق — ${devis.client.reference || 'SK KOUZINA'}`
+        `عقد اتفاق — ${devis.client.reference || tariffs.workshopName || 'Contrat'}`
       );
 
       const htmlDoc = `<!doctype html>
@@ -333,7 +488,11 @@ ${clone.outerHTML}
   return (
     <div className="space-y-5">
       {/* Screen-only toolbar */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-4 bg-white border border-[#E5E3DD] rounded-lg px-4 py-3">
+      <div className="no-print bg-white border border-[#E5E3DD] rounded-lg overflow-hidden">
+        {subscriberAccentColor && (
+          <SignatureAccentBar color={subscriberAccentColor} className="w-full h-1 block" />
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -352,27 +511,41 @@ ${clone.outerHTML}
               )}
             </span>
           </div>
+          {subscriberAccentColor && (
+            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-medium rounded bg-[#FAF9F6] border border-[#E5E3DD] text-[#1C1B18]">
+              <SignatureColorDot color={subscriberAccentColor} sizeClass="w-2 h-2" />
+              {subscriberLabel || t('Espace Abonné', 'فضاء المشترك')}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            disabled={exportingHtml}
-            onClick={() => void handleDownloadHtml()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1C1B18] bg-[#F4F2EC] hover:bg-[#E8E4DA] border border-[#DCD9D0] disabled:opacity-50 rounded-md whitespace-nowrap shrink-0"
-          >
-            <Download className="w-3.5 h-3.5 text-[#9A6B32]" />
-            {exportingHtml ? t('Export...', 'جاري التحميل...') : t('Télécharger HTML', 'تحميل HTML')}
-          </button>
+          {canExportHtml && (
+            <button
+              type="button"
+              disabled={exportingHtml}
+              onClick={() => void handleDownloadHtml()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1C1B18] bg-[#F4F2EC] hover:bg-[#E8E4DA] border border-[#DCD9D0] disabled:opacity-50 rounded-md whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5 text-[#9A6B32]" />
+              {exportingHtml ? t('Export...', 'جاري التحميل...') : t('Télécharger HTML', 'تحميل HTML')}
+            </button>
+          )}
 
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={async () => {
+              if (onVerifyBeforeSensitiveAction && !(await onVerifyBeforeSensitiveAction())) {
+                return;
+              }
+              window.print();
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#9A6B32] hover:bg-[#7D5524] rounded-md whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" />
             {t('Imprimer / PDF', 'طباعة / PDF')}
           </button>
+        </div>
         </div>
       </div>
 
@@ -393,17 +566,28 @@ ${clone.outerHTML}
         </div>
 
         {/* Auto-filled summary strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 bg-[#FAF9F6] border border-[#E5E2DA] rounded-md p-3 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 bg-[#FAF9F6] border border-[#E5E2DA] rounded-md p-3 text-xs">
           <div>
-            <div className="text-[11px] text-[#6E6A61]">{t('Client', 'الزبون')}</div>
+            <div className="text-[11px] text-[#6E6A61]">{t('Client (الطرف الأول)', 'الزبون (الطرف الأول)')}</div>
             <div className="font-medium text-[#1C1B18] truncate mt-0.5">
               {devis.client.name || '—'}
+            </div>
+            {devis.client.phone && (
+              <div className="text-[11px] font-mono text-[#57534A] truncate" dir="ltr">
+                {devis.client.phone}
+              </div>
+            )}
+          </div>
+          <div>
+            <div className="text-[11px] text-[#6E6A61]">{t('Adresse', 'العنوان')}</div>
+            <div className="font-medium text-[#1C1B18] truncate mt-0.5">
+              {devis.client.address || '—'}
             </div>
           </div>
           <div>
             <div className="text-[11px] text-[#6E6A61]">{t('Référence & Date', 'المرجع والتاريخ')}</div>
             <div className="font-mono text-[#1C1B18] truncate mt-0.5" dir="ltr">
-              {devis.client.reference || '—'} · {formattedDate || '—'}
+              {resolvedReference} · {formattedDate || '—'}
             </div>
           </div>
           <div>
@@ -438,7 +622,9 @@ ${clone.outerHTML}
               }
               className="w-full px-3 py-2 text-sm bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
             >
-              <option value="">{t('-- Sélectionner --', '-- اختر الشكل --')}</option>
+              <option value="">
+                {t(`Auto (${formeLabelAr})`, `تلقائي (${formeLabelAr})`)}
+              </option>
               <option value="L">{t('L — مطبخ على شكل L', 'مطبخ على شكل L')}</option>
               <option value="U">{t('U — مطبخ على شكل U', 'مطبخ على شكل U')}</option>
               <option value="droite">{t('Droite — مطبخ مستقيم', 'مطبخ مستقيم')}</option>
@@ -493,6 +679,7 @@ ${clone.outerHTML}
               type="text"
               value={contract.delai}
               onChange={(e) => updateContract({ delai: e.target.value })}
+              placeholder={devis.client.deliveryDelay || t('Ex: 20 à 25 jours', 'مثال: 20 إلى 25 يوماً')}
               className="w-full px-3 py-2 text-sm bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
             />
           </div>
@@ -565,15 +752,30 @@ ${clone.outerHTML}
       >
         {/* Document Header */}
         <header className="border-b-2 border-[#1C1B18] pb-5 text-center space-y-2">
-          <div className="text-xs font-semibold tracking-wider text-[#9A6B32]">
-            SK KOUZINA
+          {tariffs.workshopLogoUrl && (
+            <div className="flex justify-center">
+              <img
+                src={tariffs.workshopLogoUrl}
+                alt={tariffs.workshopName || 'Logo'}
+                className="h-14 w-auto object-contain"
+              />
+            </div>
+          )}
+          <div className="text-xs font-semibold tracking-wider text-[#9A6B32]" dir="auto">
+            {tariffs.workshopName || tariffs.artisanFullName || '................'}
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#1C1B18]">
             عقد اتفاق لتصنيع وتركيب {renderField(formeLabelAr)}
           </h1>
           <div className="text-xs sm:text-sm text-[#57534A]">
-            المرجع: {renderField(devis.client.reference, true)} - التاريخ:{' '}
+            المرجع: {renderField(resolvedReference, true)} - التاريخ:{' '}
             {renderField(formattedDate, true)}
+            {tariffs.subscriptionFormula ? (
+              <span>
+                {' '}
+                · الصيغة: {renderField(tariffs.subscriptionFormula, true)}
+              </span>
+            ) : null}
           </div>
         </header>
 
@@ -581,36 +783,64 @@ ${clone.outerHTML}
         <section className="py-5 border-b border-[#E5E3DD] space-y-2.5 text-sm">
           <p>
             <span className="font-bold text-[#1C1B18]">الطرف الأول (صاحب المشروع):</span>{' '}
-            {renderField(devis.client.name)}، ب.ت.و: {renderField(contract.cinClient, true)}،
-            الهاتف: {renderField(devis.client.phone, true)}، العنوان:{' '}
-            {renderField(devis.client.address)}
+            {renderField(devis.client.name, false, true)}
+            <span className="mx-1.5 text-[#8C877C]">|</span>
+            ب.ت.و: {renderField(contract.cinClient, true)}
+            <span className="mx-1.5 text-[#8C877C]">|</span>
+            الهاتف: {renderField(devis.client.phone, true)}
+            <span className="mx-1.5 text-[#8C877C]">|</span>
+            العنوان: {renderField(devis.client.address, false, true)}
           </p>
           <p>
             <span className="font-bold text-[#1C1B18]">الطرف الثاني (الصانع والمركب):</span>{' '}
-            <span className="font-semibold">
-              إسماعيل المالكي <span dir="ltr">MALEKY EL SMAIL</span>
+            {party2Identity ? (
+              <bdi dir="auto" className="font-semibold text-[#1C1B18]">
+                {party2Identity}
+              </bdi>
+            ) : (
+              renderField('')
+            )}
+            <span className="mx-1.5 text-[#8C877C]">|</span>
+            ب.ت.و: {renderField(contract.cinArtisan, true)}
+            <span className="mx-1.5 text-[#8C877C]">|</span>
+            <span dir="ltr" className="inline-block font-semibold text-[#1C1B18]">
+              ICE:{' '}
+              {cleanIce ? (
+                cleanIce
+              ) : (
+                <span className="inline-block min-w-[72px] border-b border-dotted border-[#8C877C] px-1 text-center font-normal text-[#8C877C]">
+                  {BLANK_MARKER}
+                </span>
+              )}
             </span>
-            ، ب.ت.و: {renderField(contract.cinArtisan, true)}،{' '}
-            <span dir="ltr" className="font-semibold">
-              SK KOUZINA
-            </span>
-            ، <span dir="ltr">ICE:</span> {renderField(contract.ice, true)}، الهاتف:{' '}
-            <span dir="ltr" className="font-mono font-semibold">
-              0672251994
-            </span>
+            <span className="mx-1.5 text-[#8C877C]">|</span>
+            الهاتف: {renderField(tariffs.workshopPhone, true)}
+            {tariffs.workshopEmail?.trim() ? (
+              <>
+                <span className="mx-1.5 text-[#8C877C]">|</span>
+                البريد: {renderField(tariffs.workshopEmail, true)}
+              </>
+            ) : null}
           </p>
         </section>
 
         {/* Articles */}
         <section className="py-5 space-y-3 text-sm text-[#1C1B18]">
           <p>
-            <span className="font-bold">المادة 1:</span> أطراف العقد هما المذكوران أعلاه.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">1</span>:
+            </span>{' '}
+            أطراف العقد هما المذكوران أعلاه.
           </p>
 
           <p>
-            <span className="font-bold">المادة 2:</span> يلتزم الطرف الثاني بتصنيع وتجهيز
-            وتركيب {renderField(formeLabelAr)} حسب المقاسات المعتمدة في عين المكان والتصميم
-            المرفق بالملحق 1. المواد: {renderField(displayedMateriaux)}.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">2</span>:
+            </span>{' '}
+            يلتزم الطرف الثاني بتصنيع وتجهيز وتركيب {renderField(formeLabelAr)} حسب المقاسات
+            المعتمدة في عين المكان والتصميم المرفق بالملحق{' '}
+            <span dir="ltr" className="inline-block">1</span>. المواد:{' '}
+            {renderField(displayedMateriaux, false, true)}.
             {contract.dismantleOldKitchen && (
               <span>
                 {' '}
@@ -620,56 +850,110 @@ ${clone.outerHTML}
           </p>
 
           <p>
-            <span className="font-bold">المادة 3:</span> الثمن الإجمالي والجزافي{' '}
-            {renderField(formattedTotal, true)} درهم، يشمل التصنيع واليد العاملة والنقل
-            والتركيب ولوازمه. لا يطالب بأي زيادة إلا باتفاق كتابي موقع قبل التنفيذ.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">3</span>:
+            </span>{' '}
+            الثمن الإجمالي والجزافي {renderField(formattedTotal, true)} درهم، يشمل التصنيع
+            واليد العاملة والنقل والتركيب ولوازمه. لا يطالب بأي زيادة إلا باتفاق كتابي موقع
+            قبل التنفيذ.
           </p>
 
           <p>
-            <span className="font-bold">المادة 4:</span> طريقة الأداء:{' '}
-            {renderField(formattedModalites)}. لا تعتبر الأشغال مقبولة نهائيا إلا بعد تركيب
-            سليم ومعالجة الملاحظات الجوهرية.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">4</span>:
+            </span>{' '}
+            طريقة الأداء:{' '}
+            {parsedModalites ? (
+              <span className="font-semibold text-[#1C1B18]">
+                {parsedModalites.map((item, idx) => (
+                  <React.Fragment key={`pay_seg_${idx}`}>
+                    {idx > 0 ? ' و' : ''}
+                    <span dir="ltr" className="inline-block font-semibold">
+                      {item.pctLabel}%
+                    </span>
+                    {item.stageAr ? ` ${item.stageAr}` : ''}
+                    {totalClientNetToPay > 0 && (
+                      <>
+                        {' '}
+                        (
+                        <span dir="ltr" className="inline-block font-semibold">
+                          {formatAmountNumber(item.amount)}
+                        </span>{' '}
+                        درهم)
+                      </>
+                    )}
+                  </React.Fragment>
+                ))}
+              </span>
+            ) : (
+              renderField(effectivePaymentTerms, false, true)
+            )}
+            . لا تعتبر الأشغال مقبولة نهائيا إلا بعد تركيب سليم ومعالجة الملاحظات الجوهرية.
           </p>
 
           <p>
-            <span className="font-bold">المادة 5:</span> أجل التسليم والتركيب:{' '}
-            {renderField(contract.delai)}. كل تأخير غير مبرر يخول للطرف الأول المطالبة بتسوية
-            الوضع فورا أو اتخاذ الإجراءات المناسبة، بما فيها التعويض عند الاقتضاء.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">5</span>:
+            </span>{' '}
+            أجل التسليم والتركيب: {renderField(resolvedDelai, false, true)}. كل تأخير غير مبرر
+            يخول للطرف الأول المطالبة بتسوية الوضع فورا أو اتخاذ الإجراءات المناسبة، بما فيها
+            التعويض عند الاقتضاء.
           </p>
 
           <p>
-            <span className="font-bold">المادة 6:</span> يلتزم الطرف الثاني بقواعد المهنة
-            واحترام المقاسات، وباستعمال مواد وإكسسوارات مناسبة، وضمان استقامة الأبواب وسلامة
-            الفتح والإغلاق وثبات العناصر، وحماية مكان العمل وتركه نظيفا.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">6</span>:
+            </span>{' '}
+            يلتزم الطرف الثاني بقواعد المهنة واحترام المقاسات، وباستعمال مواد وإكسسوارات
+            مناسبة، وضمان استقامة الأبواب وسلامة الفتح والإغلاق وثبات العناصر، وحماية مكان
+            العمل وتركه نظيفا.
           </p>
 
           <p>
-            <span className="font-bold">المادة 7:</span> أي تعديل في التصميم أو المقاسات أو
-            المواد أو اللون أو الإكسسوارات يتطلب اتفاقا كتابيا مسبقا يحدد أثره على الثمن
-            والأجل.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">7</span>:
+            </span>{' '}
+            أي تعديل في التصميم أو المقاسات أو المواد أو اللون أو الإكسسوارات يتطلب اتفاقا
+            كتابيا مسبقا يحدد أثره على الثمن والأجل.
           </p>
 
           <p>
-            <span className="font-bold">المادة 8:</span> يعاين الطرفان الأشغال عند نهاية
-            التركيب، وتصلح العيوب الظاهرة داخل أجل معقول قبل الدفعة النهائية. القبول لا يسقط
-            الحق بخصوص العيوب الخفية أو عيوب الصناعة.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">8</span>:
+            </span>{' '}
+            يعاين الطرفان الأشغال عند نهاية التركيب، وتصلح العيوب الظاهرة داخل أجل معقول قبل
+            الدفعة النهائية. القبول لا يسقط الحق بخصوص العيوب الخفية أو عيوب الصناعة.
           </p>
 
           <p>
-            <span className="font-bold">المادة 9:</span> الضمان 12 شهرا من القبول النهائي ضد
-            عيوب الصناعة والتركيب، ولا يشمل سوء الاستعمال والكسر وتعديلات الغير وتسربات المياه
-            غير المرتبطة بالأشغال والقوة القاهرة.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">9</span>:
+            </span>{' '}
+            الضمان <span dir="ltr" className="inline-block font-semibold">12</span> شهرا من
+            القبول النهائي ضد عيوب الصناعة والتركيب، ولا يشمل سوء الاستعمال والكسر وتعديلات
+            الغير وتسربات المياه غير المرتبطة بالأشغال والقوة القاهرة.
           </p>
 
           <p>
-            <span className="font-bold">المادة 10:</span> يحل النزاع وديا، وإلا يعرض على
-            القضاء المغربي المختص.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">10</span>:
+            </span>{' '}
+            يحل النزاع وديا، وإلا يعرض على القضاء المغربي المختص.
           </p>
 
           <p>
-            <span className="font-bold">المادة 11:</span> حرر في نسختين أصليتين بـ{' '}
-            {renderField(contract.lieu)}.
+            <span className="font-bold">
+              المادة <span dir="ltr" className="inline-block">11</span>:
+            </span>{' '}
+            حرر في نسختين أصليتين بـ{' '}
+            {renderField(contract.lieu || tariffs.workshopCity || '', false, true)}.
           </p>
+          {tariffs.contractConditions?.trim() && (
+            <p>
+              <span className="font-bold">شروط خاصة إضافية:</span>{' '}
+              {renderBidiSafeText(tariffs.contractConditions.trim())}
+            </p>
+          )}
         </section>
 
         {/* Financial Summary Box (Total TTC, Avance reçue, Reste à payer) */}
@@ -715,8 +999,8 @@ ${clone.outerHTML}
             </div>
             <div>
               <div className="font-bold text-[#1C1B18]">الطرف الثاني (الصانع والمركب)</div>
-              <div className="text-[11px] text-[#6E6A61] mt-0.5">
-                إسماعيل المالكي <span dir="ltr">MALEKY EL SMAIL</span> — SK KOUZINA
+              <div className="text-[11px] text-[#6E6A61] mt-0.5" dir="auto">
+                {party2Identity || '................................'}
               </div>
               <div className="text-[11px] text-[#6E6A61] mt-1">« قرئ وصودق عليه »</div>
               <div className="h-24 mt-2 border border-dashed border-[#D6D3C9] rounded" />

@@ -40,10 +40,10 @@ export function buildClientWhatsAppMessage(
   const t3 = Math.max(0, total - t1 - t2);
 
   const clientName = devis.client.name?.trim() || (mode === 'darija' ? 'سيدي/سيدتي' : 'Cher(e) Client(e)');
-  const ref = devis.client.reference || 'SK-KOUZINA';
+  const ref = devis.client.reference || 'DEVIS';
   const delay = devis.client.deliveryDelay || '20 à 25 jours ouvrables';
-  const workshopName = tariffs.workshopName || 'SK KOUZINA';
-  const workshopPhone = tariffs.workshopPhone || '0672251994';
+  const workshopName = tariffs.workshopName?.trim() || 'Atelier Menuiserie';
+  const workshopPhone = tariffs.workshopPhone?.trim() || '';
 
   const lotsLines: string[] = [];
   if (totals.caissons.clientPrice > 0) {
@@ -99,7 +99,7 @@ export function buildClientWhatsAppMessage(
       `3️⃣ 20% عند انتهاء التركيب: *${formatMAD(t3)}*`,
       '',
       `⏱️ *أجل التصنيع والتركيب:* ${delay}`,
-      `📞 للتواصل أو تأكيد الطلب: ${workshopPhone}`,
+      workshopPhone ? `📞 للتواصل أو تأكيد الطلب: ${workshopPhone}` : '',
     ]
       .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
       .join('\n');
@@ -121,7 +121,7 @@ export function buildClientWhatsAppMessage(
     `• 20% à la fin de pose : *${formatMAD(t3)}*`,
     '',
     `⏱️ *Délai estimé :* ${delay}`,
-    `📞 ${workshopName} — ${workshopPhone}`,
+    workshopPhone ? `📞 ${workshopName} — ${workshopPhone}` : `📞 ${workshopName}`,
   ]
     .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
     .join('\n');
@@ -134,7 +134,7 @@ export function buildWorkshopCuttingWhatsAppMessage(
 ): string {
   const workType = devis.debitage?.workType ?? inferWorkTypeFromDevis(devis);
   const workRule = WORK_TYPE_RULES[workType];
-  const ref = devis.client.reference || 'SK-KOUZINA';
+  const ref = devis.client.reference || 'DEVIS';
   const clientName = devis.client.name?.trim() || 'Client';
 
   const lines: string[] = [

@@ -65,12 +65,14 @@ import { ProductImageSlot } from './ProductImageSlot';
 import { CaissonScannerModal } from './CaissonScannerModal';
 import { SketchScannerModal } from './SketchScannerModal';
 import { Configurator2DModal, Configurator2DPayload } from './Configurator2DModal';
+import { LogoUploader } from './LogoUploader';
 import { NullableNumericInput, NumericInput } from './NumericInput';
 
 interface SectionCommonProps {
   devis: DevisDocument;
   tariffs: TariffCatalog;
   totals: DevisTotals;
+  isAdmin?: boolean;
   onUpdate: (updater: (prev: DevisDocument) => DevisDocument) => void;
   onUpdateTariffs?: (updater: (prev: TariffCatalog) => TariffCatalog) => void;
 }
@@ -78,7 +80,12 @@ interface SectionCommonProps {
 /* ============================================================================
  * 1. CLIENT & PROJET
  * ========================================================================== */
-export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate }) => {
+export const ClientSection: React.FC<SectionCommonProps> = ({
+  devis,
+  tariffs,
+  onUpdate,
+  onUpdateTariffs,
+}) => {
   const { t } = useLanguage();
   const { client } = devis;
   const setClient = (patch: Partial<typeof client>) =>
@@ -88,8 +95,188 @@ export const ClientSection: React.FC<SectionCommonProps> = ({ devis, onUpdate })
       client: { ...prev.client, ...patch },
     }));
 
+  const updateIdentity = (patch: Partial<TariffCatalog>) => {
+    if (!onUpdateTariffs) return;
+    onUpdateTariffs((prev) => ({ ...prev, ...patch }));
+    if (patch.workshopIce !== undefined || patch.workshopCity !== undefined) {
+      onUpdate((prev) => ({
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        contract: {
+          ...(prev.contract ?? {
+            cinClient: '',
+            cinArtisan: '',
+            ice: '',
+            forme: '',
+            materiaux: '',
+            delai: '',
+            lieu: '',
+            dismantleOldKitchen: false,
+          }),
+          ...(patch.workshopIce !== undefined && !prev.contract?.ice?.trim()
+            ? { ice: patch.workshopIce }
+            : {}),
+          ...(patch.workshopCity !== undefined && !prev.contract?.lieu?.trim()
+            ? { lieu: patch.workshopCity }
+            : {}),
+        },
+      }));
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {/* Real-time Enterprise / Subscriber Identity, Logo & Contract Sync */}
+      {onUpdateTariffs && (
+        <div className="bg-[#FAF9F6] border border-[#E5E2DA] rounded-xl p-4 sm:p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E2DA] pb-2.5">
+            <div>
+              <h3 className="text-sm font-semibold text-[#1C1B18]">
+                {t(
+                  'Identité Atelier / Abonné, Logo & Contrat (Synchronisation en temps réel)',
+                  'هوية الورشة / المشترك، الشعار والعقد (تحديث فوري)'
+                )}
+              </h3>
+              <p className="text-[11px] text-[#6E6A61]">
+                {t(
+                  'Toute modification ici met à jour instantanément l’en-tête, le Devis Client, le Contrat et les exports.',
+                  'أي تعديل هنا ينعكس فوراً في الترويسة، الدوفي، العقد وورقة التقطيع.'
+                )}
+              </p>
+            </div>
+          </div>
+
+          <LogoUploader
+            compact
+            logoUrl={tariffs.workshopLogoUrl}
+            onChange={(url) => updateIdentity({ workshopLogoUrl: url })}
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('Entreprise / Enseigne', 'اسم الشركة / الورشة')}
+              </label>
+              <input
+                type="text"
+                value={tariffs.workshopName}
+                onChange={(e) => updateIdentity({ workshopName: e.target.value })}
+                placeholder={t('Ex: Menuiserie Atlas', 'مثال: نجارة الأطلس')}
+                className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('Prénom & Nom (Gérant / Artisan)', 'الاسم الشخصي والعائلي (المسؤول)')}
+              </label>
+              <input
+                type="text"
+                value={tariffs.artisanFullName ?? ''}
+                onChange={(e) => updateIdentity({ artisanFullName: e.target.value })}
+                placeholder={t('Ex: Mohamed El Amrani', 'مثال: محمد العمراني')}
+                className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('Téléphone atelier', 'هاتف الورشة')}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={tariffs.workshopPhone}
+                onChange={(e) => updateIdentity({ workshopPhone: e.target.value })}
+                placeholder="06 00 00 00 00"
+                className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('Email', 'البريد الإلكتروني')}
+              </label>
+              <input
+                type="email"
+                dir="ltr"
+                value={tariffs.workshopEmail}
+                onChange={(e) => updateIdentity({ workshopEmail: e.target.value })}
+                placeholder="contact@atelier.ma"
+                className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('Ville', 'المدينة')}
+              </label>
+              <input
+                type="text"
+                value={tariffs.workshopCity ?? ''}
+                onChange={(e) => updateIdentity({ workshopCity: e.target.value })}
+                placeholder={t('Ex: Casablanca, Rabat...', 'مثال: الدار البيضاء، الرباط...')}
+                className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('Formule / Abonnement Contrat', 'صيغة الاشتراك / العقد')}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={tariffs.subscriptionFormula ?? ''}
+                onChange={(e) => updateIdentity({ subscriptionFormula: e.target.value })}
+                placeholder="200 DH/mois"
+                className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('Adresse complète', 'العنوان الكامل')}
+              </label>
+              <input
+                type="text"
+                value={tariffs.workshopAddress}
+                onChange={(e) => updateIdentity({ workshopAddress: e.target.value })}
+                placeholder={t('Adresse atelier / showroom', 'عنوان الورشة / المعرض')}
+                className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('ICE / RC', 'التعريف الضريبي ICE')}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={tariffs.workshopIce}
+                onChange={(e) => updateIdentity({ workshopIce: e.target.value })}
+                placeholder="ICE : ..."
+                className="w-full px-3 py-1.5 text-xs font-mono bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#57534A] mb-1">
+                {t('Conditions contrat / mentions', 'شروط العقد الإضافية')}
+              </label>
+              <input
+                type="text"
+                value={tariffs.contractConditions ?? ''}
+                onChange={(e) => updateIdentity({ contractConditions: e.target.value })}
+                placeholder={t('Ex: Garantie 12 mois, pose incluse...', 'مثال: ضمان 12 شهراً...')}
+                className="w-full px-3 py-1.5 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="border-b border-[#E5E3DD] pb-4">
         <div className="flex items-center gap-2 text-xs text-[#6E6A61]">
           <User className="w-3.5 h-3.5 text-[#9A6B32]" />
@@ -259,6 +446,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
   devis,
   tariffs,
   totals,
+  isAdmin = false,
   onUpdate,
   onUpdateTariffs,
 }) => {
@@ -704,8 +892,8 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
               value={presetSearch}
               onChange={(e) => setPresetSearch(e.target.value)}
               placeholder={t(
-                'Filtrer Fancy Wood : 600, 800, evier, four, en L...',
-                'ابحث في Fancy Wood: 600، 800، evier، four، en L...'
+                'Filtrer SK KOUZINA : 600, 800, evier, four, en L...',
+                'ابحث في SK KOUZINA: 600، 800، evier، four، en L...'
               )}
               className="w-full ps-8 pe-3 py-2 text-xs bg-white border border-[#DCD9D0] rounded-md focus:outline-none focus:border-[#9A6B32]"
             />
@@ -713,7 +901,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
           {onUpdateTariffs && (
             <div className="inline-flex items-center gap-1 p-1 bg-[#E7E3D9] rounded-md text-[11px]">
               <span className="px-2 text-[#57534A] font-medium">
-                {t('Base Fancy Wood :', 'تعريفة Fancy Wood:')}
+                {t('Base SK KOUZINA :', 'تعريفة SK KOUZINA:')}
               </span>
               <button
                 type="button"
@@ -1169,6 +1357,7 @@ export const CaissonsSection: React.FC<SectionCommonProps> = ({
         tariffs={tariffs}
         marginPercent={devis.logistics.marginPercent}
         defaultBackType={projectDefaultBackType}
+        isAdmin={isAdmin}
         onClose={() => setScannerOpen(false)}
         onImport={handleImportScanned}
       />
@@ -2698,6 +2887,7 @@ export const BlauerSection: React.FC<SectionCommonProps> = ({
 export const LogisticsSection: React.FC<SectionCommonProps> = ({
   devis,
   totals,
+  isAdmin = false,
   onUpdate,
 }) => {
   const { t } = useLanguage();
@@ -2758,10 +2948,15 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
           <span>{t('Paramètres Financiers & Logistique', 'الإعدادات المالية واللوجستيك')}</span>
         </div>
         <h2 className="text-xl font-semibold text-[#1C1B18] mt-1">
-          {t(
-            'Pose, Transport, Remise & Marge Atelier',
-            'التركيب، النقل، التخفيض وهامش الورشة'
-          )}
+          {isAdmin
+            ? t(
+                'Pose, Transport, Remise & Marge Atelier',
+                'التركيب، النقل، التخفيض وهامش الورشة'
+              )
+            : t(
+                'Pose, Transport, Paiements & Remise',
+                'التركيب، النقل، الدفعات والتخفيض'
+              )}
         </h2>
       </div>
 
@@ -2838,7 +3033,8 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
           </div>
         </div>
 
-        {/* Marge Atelier (Interne) */}
+        {/* Marge Atelier (Admin uniquement) */}
+        {isAdmin && (
         <div className="bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-[#1C1B18]">
@@ -2921,6 +3117,7 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
             </div>
           </div>
         </div>
+        )}
 
         {/* Paiements Client (Visibles sur Devis & Contrat) */}
         <div className="bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">
@@ -2957,7 +3154,8 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
           </div>
         </div>
 
-        {/* Coûts internes Atelier (Strictement masqués du Devis client) */}
+        {/* Coûts internes Atelier (Admin uniquement) */}
+        {isAdmin && (
         <div className="bg-[#FAF9F6] border border-[#DCD9D0] rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-[#1C1B18]">
@@ -3005,6 +3203,7 @@ export const LogisticsSection: React.FC<SectionCommonProps> = ({
             )}
           </p>
         </div>
+        )}
 
         {/* Remise & TVA */}
         <div className="md:col-span-2 bg-white border border-[#E5E3DD] rounded-lg p-5 space-y-4">

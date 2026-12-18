@@ -78,6 +78,10 @@ export default defineConfig(() => {
           skipWaiting: true,
           runtimeCaching: [
             {
+              urlPattern: ({url}) => url.pathname.startsWith('/api/'),
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {

@@ -15,6 +15,12 @@ export const STORAGE_KEYS = {
   SAVED_DEVIS: 'sk_kouzina_saved_devis_v1',
 } as const;
 
+export const SUBSCRIBER_STORAGE_KEYS = {
+  TARIFFS: 'sk_sub_tariffs_v1',
+  CURRENT_DEVIS: 'sk_sub_current_devis_v1',
+  SAVED_DEVIS: 'sk_sub_saved_devis_v1',
+} as const;
+
 export const CAISSON_CATEGORY_LABELS: Record<CaissonCategory, string> = {
   caissons_bas: 'Caissons Bas (Cuisine)',
   caissons_hauts: 'Caissons Hauts (Cuisine)',

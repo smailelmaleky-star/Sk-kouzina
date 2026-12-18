@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   FileText,
@@ -13,20 +13,27 @@ import {
   Printer,
   Download,
   Loader2,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   DEFAULT_TARIFFS,
+  createBlankSubscriberDevis,
+  createBlankSubscriberTariffs,
   createDefaultPayments,
   createDefaultProfitability,
   createEmptyDevis,
   createSampleDevis,
   mergeDefaultTariffImages,
   migrateLegacyDevisBlauer,
+  replaceLegacyBrandText,
 } from './data/defaults';
 import { DevisDocument, PaymentTrancheRecord, ProjectStatus, TariffCatalog } from './types/devis';
 import { NumericInput } from './components/NumericInput';
 import {
   STORAGE_KEYS,
+  SUBSCRIBER_STORAGE_KEYS,
   calculateDevisTotals,
   formatMAD,
   formatNumber,
@@ -49,8 +56,15 @@ import { DebitageView } from './components/DebitageView';
 import { ProfitabilityView } from './components/ProfitabilityView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { AccessGateView, AuthSession } from './components/AccessGateView';
+import { AdminPanelModal } from './components/AdminPanelModal';
+import { AdminPinModal } from './components/AdminPinModal';
+import { SignatureAccentBar, SignatureColorDot } from './components/SignatureAccent';
+import { getUiPermissions, getWorkspaceKeyId, getWorkspaceStorageKeys } from './utils/authGate';
+import { deleteMyQuote, isUuidString, loadMyQuotes, saveMyQuote } from './utils/cloudQuotes';
 import { getProjectTypeLabel, useLanguage } from './utils/i18n';
 import { PROJECT_STATUS_META } from './utils/profitability';
+import { forceUpdatePWAVersion } from './utils/pwaUpdate';
 import { buildClientWhatsAppMessage, buildWhatsAppHref } from './utils/whatsapp';
 
 type AppView =
@@ -72,6 +86,49 @@ function normalizeDevisDocument(doc: DevisDocument, tariffs: TariffCatalog): Dev
   );
   return {
     ...migrated,
+    client: {
+      ...migrated.client,
+      clientNotes: migrated.client.clientNotes
+        ? replaceLegacyBrandText(migrated.client.clientNotes)
+        : migrated.client.clientNotes,
+    },
+    caissons: migrated.caissons.map((c) => ({
+      ...c,
+      label: replaceLegacyBrandText(c.label),
+    })),
+    debitage: migrated.debitage
+      ? {
+          ...migrated.debitage,
+          pieces: (migrated.debitage.pieces ?? []).map((p) => ({
+            ...p,
+            materialName: replaceLegacyBrandText(p.materialName),
+            sourceLabel: replaceLegacyBrandText(p.sourceLabel),
+          })),
+          caissonOverrides: migrated.debitage.caissonOverrides
+            ? Object.fromEntries(
+                Object.entries(migrated.debitage.caissonOverrides).map(([k, ov]) => [
+                  k,
+                  {
+                    ...ov,
+                    customPieces: ov.customPieces?.map((p) => ({
+                      ...p,
+                      materialName: replaceLegacyBrandText(p.materialName),
+                      sourceLabel: replaceLegacyBrandText(p.sourceLabel),
+                    })),
+                  },
+                ])
+              )
+            : migrated.debitage.caissonOverrides,
+        }
+      : migrated.debitage,
+    contract: migrated.contract
+      ? {
+          ...migrated.contract,
+          materiaux: migrated.contract.materiaux
+            ? replaceLegacyBrandText(migrated.contract.materiaux)
+            : migrated.contract.materiaux,
+        }
+      : migrated.contract,
     status: migrated.status ?? 'en_attente',
     profitability: migrated.profitability ?? createDefaultProfitability(),
     payments,
@@ -99,6 +156,37 @@ const SHOWROOM_MEDIA = {
 } as const;
 
 export default function App() {
+  const isLocalFile =
+    typeof window !== 'undefined' && window.location.protocol === 'file:';
+
+  const [authStatus, setAuthStatus] = useState<{
+    loading: boolean;
+    adminConfigured: boolean;
+    hasSubscriberAccess: boolean;
+  }>({
+    loading: !isLocalFile,
+    adminConfigured: false,
+    hasSubscriberAccess: false,
+  });
+
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
+    isLocalFile ? { token: 'offline', role: 'admin', subscriberId: 'ADMIN' } : null
+  );
+  const [loadedWorkspaceId, setLoadedWorkspaceId] = useState<string | null>(() =>
+    isLocalFile ? 'admin:ADMIN' : null
+  );
+  const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [adminPinModalOpen, setAdminPinModalOpen] = useState(false);
+  const [gateRevocationNotice, setGateRevocationNotice] = useState<string | null>(null);
+  const [updatingAppVersion, setUpdatingAppVersion] = useState(false);
+  const [updateOfflineNotice, setUpdateOfflineNotice] = useState<string | null>(null);
+
+  const authSessionRef = useRef<AuthSession | null>(authSession);
+  const logoTapTimestampsRef = useRef<number[]>([]);
+  useEffect(() => {
+    authSessionRef.current = authSession;
+  }, [authSession]);
+
   const [tariffs, setTariffs] = useState<TariffCatalog>(() =>
     mergeDefaultTariffImages(
       loadFromStorage<TariffCatalog>(STORAGE_KEYS.TARIFFS, DEFAULT_TARIFFS)
@@ -124,24 +212,248 @@ export default function App() {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const { lang, setLang, t } = useLanguage();
   const [exportingAppHtml, setExportingAppHtml] = useState(false);
-  const isLocalFile =
-    typeof window !== 'undefined' && window.location.protocol === 'file:';
 
-  // Sync to localStorage automatically
-  useEffect(() => {
-    saveToStorage(STORAGE_KEYS.TARIFFS, tariffs);
-  }, [tariffs]);
+  const refreshAuthStatus = useCallback(() => {
+    if (isLocalFile) return;
+    fetch('/api/auth/status', { cache: 'no-store' })
+      .then(async (r) => {
+        if (!r.ok) throw new Error('status_error');
+        return (await r.json()) as {
+          adminConfigured?: boolean;
+          hasSubscriberAccess?: boolean;
+        };
+      })
+      .then((d) => {
+        setAuthStatus({
+          loading: false,
+          adminConfigured: Boolean(d.adminConfigured),
+          hasSubscriberAccess: Boolean(d.hasSubscriberAccess),
+        });
+      })
+      .catch(() => {
+        setAuthStatus((prev) => ({
+          loading: false,
+          adminConfigured: prev.adminConfigured,
+          hasSubscriberAccess: prev.hasSubscriberAccess,
+        }));
+      });
+  }, [isLocalFile]);
+
+  const verifyActiveSession = useCallback(
+    async (_mode: 'background' | 'sensitive'): Promise<boolean> => {
+      if (isLocalFile) return true;
+      const current = authSessionRef.current;
+      if (!current) return false;
+      if (current.role !== 'subscriber') return true;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return true;
+      }
+
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 5000);
+      try {
+        const resp = await fetch('/api/auth/verify-session', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${current.token}` },
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const data = (await resp.json().catch(() => ({}))) as {
+          valid?: boolean;
+          reason?: string;
+          error?: string;
+          subscriberId?: string;
+          subLabel?: string;
+          accentColor?: string;
+        };
+
+        if (resp.status === 401 || resp.status === 403 || data.valid === false) {
+          setGateRevocationNotice(
+            data.error ||
+              "Votre accès abonné a été suspendu, modifié ou révoqué. Vos brouillons locaux sont conservés. / تم تعليق أو تعديل رمز الاشتراك الخاص بك. مسوداتك المحلية محفوظة."
+          );
+          setAdminPanelOpen(false);
+          setAuthSession(null);
+          refreshAuthStatus();
+          return false;
+        }
+
+        if (resp.ok && data.valid) {
+          const nextSubId = data.subscriberId || current.subscriberId;
+          const nextLabel = data.subLabel || current.subLabel;
+          const nextColor = data.accentColor || current.accentColor;
+          if (
+            nextSubId !== current.subscriberId ||
+            nextLabel !== current.subLabel ||
+            nextColor !== current.accentColor
+          ) {
+            setAuthSession((prev) =>
+              prev && prev.role === 'subscriber'
+                ? {
+                    ...prev,
+                    subscriberId: nextSubId,
+                    subLabel: nextLabel,
+                    accentColor: nextColor,
+                  }
+                : prev
+            );
+          }
+        }
+        return true;
+      } catch {
+        // Network error / offline: preserve active session until connectivity returns
+        return true;
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
+    [isLocalFile, refreshAuthStatus]
+  );
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.CURRENT_DEVIS, devis);
-  }, [devis]);
+    refreshAuthStatus();
+  }, [refreshAuthStatus]);
+
+  // Continuous background & PWA-resume verification for active subscriber sessions
+  useEffect(() => {
+    if (isLocalFile || !authSession || authSession.role !== 'subscriber') {
+      return;
+    }
+
+    void verifyActiveSession('background');
+
+    const handleResumeCheck = () => {
+      if (document.visibilityState === 'visible') {
+        void verifyActiveSession('background');
+      }
+    };
+    const handleFocusOrOnline = () => {
+      void verifyActiveSession('background');
+    };
+
+    window.addEventListener('focus', handleFocusOrOnline);
+    window.addEventListener('online', handleFocusOrOnline);
+    document.addEventListener('visibilitychange', handleResumeCheck);
+
+    const intervalId = window.setInterval(() => {
+      if (
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        void verifyActiveSession('background');
+      }
+    }, 25000);
+
+    return () => {
+      window.removeEventListener('focus', handleFocusOrOnline);
+      window.removeEventListener('online', handleFocusOrOnline);
+      document.removeEventListener('visibilitychange', handleResumeCheck);
+      window.clearInterval(intervalId);
+    };
+  }, [isLocalFile, authSession?.token, authSession?.role, verifyActiveSession]);
+
+  // Load strictly isolated workspace data per role + unique subscriberId
+  useEffect(() => {
+    if (!authSession) {
+      setLoadedWorkspaceId(null);
+      return;
+    }
+    const role = authSession.role;
+    const workspaceId = getWorkspaceKeyId(authSession);
+    const keys = getWorkspaceStorageKeys(authSession);
+    const baseTariffs =
+      role === 'subscriber'
+        ? createBlankSubscriberTariffs(DEFAULT_TARIFFS)
+        : DEFAULT_TARIFFS;
+    const loadedTariffsRaw = mergeDefaultTariffImages(
+      loadFromStorage<TariffCatalog>(keys.TARIFFS, baseTariffs)
+    );
+    const loadedTariffs =
+      role === 'subscriber' && authSession.logoUrl && !loadedTariffsRaw.workshopLogoUrl
+        ? { ...loadedTariffsRaw, workshopLogoUrl: authSession.logoUrl }
+        : loadedTariffsRaw;
+    const defaultDoc =
+      role === 'subscriber'
+        ? createBlankSubscriberDevis(loadedTariffs)
+        : createSampleDevis(loadedTariffs);
+    const loadedDevis = normalizeDevisDocument(
+      loadFromStorage<DevisDocument>(keys.CURRENT_DEVIS, defaultDoc),
+      loadedTariffs
+    );
+    const loadedSaved = loadFromStorage<DevisDocument[]>(keys.SAVED_DEVIS, []).map((q) =>
+      normalizeDevisDocument(q, loadedTariffs)
+    );
+    setTariffs(loadedTariffs);
+    setDevis(loadedDevis);
+    setSavedQuotes(loadedSaved);
+    setCalcTab(role === 'subscriber' ? 'client' : 'caissons');
+    setView('calculator');
+    setLoadedWorkspaceId(workspaceId);
+
+    // Sync isolated quotes from Cloud SQL PostgreSQL for UUID subscriber accounts
+    if (
+      !isLocalFile &&
+      role === 'subscriber' &&
+      isUuidString(authSession.subscriberId)
+    ) {
+      let cancelled = false;
+      loadMyQuotes(authSession.token)
+        .then((rows) => {
+          if (cancelled || rows.length === 0) return;
+          const cloudDocs = rows
+            .map((r) => {
+              if (!r.payload || typeof r.payload !== 'object') return null;
+              const rawDoc = r.payload as DevisDocument;
+              return normalizeDevisDocument({ ...rawDoc, id: r.id }, loadedTariffs);
+            })
+            .filter((d): d is DevisDocument => Boolean(d));
+          if (cloudDocs.length === 0) return;
+          setSavedQuotes((prev) => {
+            const byRef = new Map<string, DevisDocument>();
+            prev.forEach((p) => byRef.set(p.client.reference || p.id, p));
+            cloudDocs.forEach((c) => {
+              const key = c.client.reference || c.id;
+              const existing = byRef.get(key);
+              if (!existing || (c.updatedAt || '') >= (existing.updatedAt || '')) {
+                byRef.set(key, c);
+              }
+            });
+            return Array.from(byRef.values());
+          });
+        })
+        .catch(() => {
+          // Keep isolated local drafts seamlessly if temporarily offline
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [authSession?.role, authSession?.subscriberId]);
+
+  const activeWorkspaceId = authSession ? getWorkspaceKeyId(authSession) : null;
+
+  // Sync to localStorage automatically inside the active isolated workspace
+  useEffect(() => {
+    if (!authSession || loadedWorkspaceId !== activeWorkspaceId) return;
+    const keys = getWorkspaceStorageKeys(authSession);
+    saveToStorage(keys.TARIFFS, tariffs);
+  }, [tariffs, authSession, loadedWorkspaceId, activeWorkspaceId]);
 
   useEffect(() => {
-    saveToStorage(STORAGE_KEYS.SAVED_DEVIS, savedQuotes);
-  }, [savedQuotes]);
+    if (!authSession || loadedWorkspaceId !== activeWorkspaceId) return;
+    const keys = getWorkspaceStorageKeys(authSession);
+    saveToStorage(keys.CURRENT_DEVIS, devis);
+  }, [devis, authSession, loadedWorkspaceId, activeWorkspaceId]);
+
+  useEffect(() => {
+    if (!authSession || loadedWorkspaceId !== activeWorkspaceId) return;
+    const keys = getWorkspaceStorageKeys(authSession);
+    saveToStorage(keys.SAVED_DEVIS, savedQuotes);
+  }, [savedQuotes, authSession, loadedWorkspaceId, activeWorkspaceId]);
 
   // Debounced auto-save to CRM Historique whenever the project has meaningful content or is already saved
   useEffect(() => {
+    if (!authSession || loadedWorkspaceId !== activeWorkspaceId) return;
     const hasMeaningfulContent =
       Boolean(devis.client.name.trim()) ||
       Boolean(devis.client.phone.trim()) ||
@@ -169,7 +481,7 @@ export default function App() {
     }, 700);
 
     return () => window.clearTimeout(timer);
-  }, [devis]);
+  }, [devis, authSession, loadedWorkspaceId, activeWorkspaceId]);
 
   const totals = useMemo(() => calculateDevisTotals(devis, tariffs), [devis, tariffs]);
   const quickClientWaHref = useMemo(
@@ -225,11 +537,55 @@ export default function App() {
     setHeroImgFailed(false);
   }, [activeMedia.src]);
 
-  const handleSaveToHistory = () => {
-    const stamped: DevisDocument = {
+  const permissions = useMemo(() => getUiPermissions(authSession), [authSession]);
+
+  const handleNavigateView = async (nextView: AppView) => {
+    const activePerms = getUiPermissions(authSessionRef.current);
+    if (nextView === 'profitability' && !activePerms.canViewAtelierProfitability) {
+      return;
+    }
+    if (nextView === 'tariffs' && !activePerms.canEditMasterTarifs) {
+      return;
+    }
+    if (nextView === 'debitage' && !activePerms.canViewDebitages) {
+      return;
+    }
+    if (nextView === 'devis' || nextView === 'contract' || nextView === 'debitage') {
+      const ok = await verifyActiveSession('sensitive');
+      if (!ok) return;
+    }
+    setView(nextView);
+  };
+
+  const handleSaveToHistory = async () => {
+    const ok = await verifyActiveSession('sensitive');
+    if (!ok) return;
+    let stamped: DevisDocument = {
       ...devis,
       updatedAt: new Date().toISOString(),
     };
+    const activeSess = authSessionRef.current;
+    if (
+      !isLocalFile &&
+      activeSess?.role === 'subscriber' &&
+      isUuidString(activeSess.subscriberId)
+    ) {
+      try {
+        const savedRow = await saveMyQuote(activeSess.token, {
+          id: isUuidString(stamped.id) ? stamped.id : undefined,
+          quoteRef: stamped.client.reference || stamped.id,
+          clientName: stamped.client.name || 'Client',
+          payload: stamped,
+          totalClient: totals.totalClientTTC,
+        });
+        if (savedRow?.id && isUuidString(savedRow.id) && savedRow.id !== stamped.id) {
+          stamped = { ...stamped, id: savedRow.id };
+          setDevis(stamped);
+        }
+      } catch {
+        // Keep local isolated draft saved even if offline
+      }
+    }
     setSavedQuotes((prev) => {
       const exists = prev.some((q) => q.id === stamped.id);
       if (exists) {
@@ -241,8 +597,55 @@ export default function App() {
     window.setTimeout(() => setSaveFeedback(false), 2200);
   };
 
+  const isAdmin = permissions.canAccessAdminPanel;
+  const canExportHtml = permissions.canExportRawHtml && !isLocalFile;
+
+  useEffect(() => {
+    if (isLocalFile || !authSession || authSession.role === 'admin') return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const hasHiddenPortalParam =
+      params.has('sk_admin') ||
+      params.has('owner') ||
+      params.get('portal') === 'admin' ||
+      params.get('portal') === 'owner';
+    if (hasHiddenPortalParam) {
+      params.delete('sk_admin');
+      params.delete('owner');
+      if (params.get('portal') === 'admin' || params.get('portal') === 'owner') {
+        params.delete('portal');
+      }
+      const remaining = params.toString();
+      const cleanUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+      setAdminPinModalOpen(true);
+    }
+  }, [isLocalFile, authSession]);
+
+  const handleBrandLogoTap = () => {
+    setView('calculator');
+    if (isLocalFile) return;
+    const now = Date.now();
+    const recent = logoTapTimestampsRef.current.filter((ts) => now - ts < 2500);
+    recent.push(now);
+    if (recent.length >= 5) {
+      logoTapTimestampsRef.current = [];
+      if (isAdmin) {
+        setAdminPanelOpen(true);
+      } else {
+        setAdminPinModalOpen(true);
+      }
+    } else {
+      logoTapTimestampsRef.current = recent;
+    }
+  };
+
   const handleCreateNew = () => {
-    setDevis(createEmptyDevis(tariffs));
+    setDevis(
+      authSession?.role === 'subscriber'
+        ? createBlankSubscriberDevis(tariffs)
+        : createEmptyDevis(tariffs)
+    );
     setCalcTab('client');
     setView('calculator');
   };
@@ -251,6 +654,42 @@ export default function App() {
     setDevis(createSampleDevis(tariffs));
     setCalcTab('caissons');
     setView('calculator');
+  };
+
+  const handleResetSubscriberWorkspace = () => {
+    try {
+      window.localStorage.removeItem(SUBSCRIBER_STORAGE_KEYS.TARIFFS);
+      window.localStorage.removeItem(SUBSCRIBER_STORAGE_KEYS.CURRENT_DEVIS);
+      window.localStorage.removeItem(SUBSCRIBER_STORAGE_KEYS.SAVED_DEVIS);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleLockApp = () => {
+    setGateRevocationNotice(null);
+    setAdminPanelOpen(false);
+    setAuthSession(null);
+    refreshAuthStatus();
+  };
+
+  const handleForceUpdateVersion = async () => {
+    if (updatingAppVersion) return;
+    setUpdateOfflineNotice(null);
+    setUpdatingAppVersion(true);
+    const res = await forceUpdatePWAVersion();
+    if (res.status === 'offline') {
+      setUpdatingAppVersion(false);
+      setUpdateOfflineNotice(
+        t(
+          'Hors ligne : connectez-vous à internet pour charger la dernière version.',
+          'غير متصل بالإنترنت: اتصل لتحديث النسخة.'
+        )
+      );
+      window.setTimeout(() => setUpdateOfflineNotice(null), 4000);
+    } else if (res.status === 'unsupported') {
+      setUpdatingAppVersion(false);
+    }
   };
 
   const handleLoadQuote = (q: DevisDocument) => {
@@ -309,6 +748,15 @@ export default function App() {
 
   const handleDeleteQuote = (id: string) => {
     setSavedQuotes((prev) => prev.filter((q) => q.id !== id));
+    const activeSess = authSessionRef.current;
+    if (
+      !isLocalFile &&
+      activeSess?.role === 'subscriber' &&
+      isUuidString(activeSess.subscriberId) &&
+      isUuidString(id)
+    ) {
+      void deleteMyQuote(activeSess.token, id);
+    }
   };
 
   const handleUpdateQuoteStatus = (id: string, status: ProjectStatus) => {
@@ -322,10 +770,12 @@ export default function App() {
   };
 
   const handleDownloadOfflineAppHtml = async () => {
-    if (exportingAppHtml || isLocalFile) return;
+    if (exportingAppHtml || !canExportHtml || !authSession) return;
     setExportingAppHtml(true);
     try {
-      const resp = await fetch('/api/export-app-html');
+      const resp = await fetch('/api/export-app-html', {
+        headers: { Authorization: `Bearer ${authSession.token}` },
+      });
       if (!resp.ok) {
         throw new Error('Export HTML indisponible');
       }
@@ -345,28 +795,99 @@ export default function App() {
     }
   };
 
+  if (!isLocalFile && authStatus.loading) {
+    return (
+      <div className="min-h-screen bg-[#141311] text-[#F5F3EE] flex items-center justify-center p-6">
+        <div className="flex items-center gap-2.5 text-sm text-[#E6C58D]">
+          <Loader2 className="w-5 h-5 animate-spin" />
+          <span>{t('Chargement...', 'جاري التحميل...')}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isLocalFile && !authSession) {
+    return (
+      <AccessGateView
+        adminConfigured={authStatus.adminConfigured}
+        hasSubscriberAccess={authStatus.hasSubscriberAccess}
+        revocationNotice={gateRevocationNotice}
+        onAuthenticated={(session, options) => {
+          setGateRevocationNotice(null);
+          setAdminPinModalOpen(false);
+          setAuthSession(session);
+          if (session.role === 'admin' && options?.openAdminDashboard) {
+            setAdminPanelOpen(true);
+          }
+        }}
+        onAdminConfigured={() => {
+          refreshAuthStatus();
+        }}
+      />
+    );
+  }
+
+  const subscriberAccentColor =
+    authSession?.role === 'subscriber' ? authSession.accentColor : undefined;
+  const subscriberLabel =
+    authSession?.role === 'subscriber' ? authSession.subLabel : undefined;
+
+  const displayBrandName =
+    tariffs.workshopName?.trim() ||
+    tariffs.artisanFullName?.trim() ||
+    (isAdmin ? 'SK KOUZINA' : t('Mon Atelier', 'ورشتي'));
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F5F3EE] text-[#1C1B18]">
       {/* Strict 3-Zone Obsidian Studio Top Bar */}
       <header className="no-print md:sticky md:top-0 z-30 bg-[#141311] text-[#F5F3EE] border-b border-[#2A2823]">
+        {subscriberAccentColor && (
+          <SignatureAccentBar color={subscriberAccentColor} className="w-full h-1 block" />
+        )}
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
+          {/* Zone 1: Single-line Brand Wordmark + Uploaded Logo + Discreet Subscriber Color */}
           <button
             type="button"
-            onClick={() => setView('calculator')}
-            className="font-display text-lg font-bold tracking-wider text-[#F5F3EE] whitespace-nowrap shrink-0 text-left"
+            onClick={handleBrandLogoTap}
+            className="inline-flex items-center gap-2.5 font-display text-base sm:text-lg font-bold tracking-wider text-[#F5F3EE] whitespace-nowrap shrink-0 text-left"
           >
-            {tariffs.workshopName}
+            {tariffs.workshopLogoUrl && (
+              <img
+                src={tariffs.workshopLogoUrl}
+                alt={displayBrandName}
+                className="w-8 h-8 object-contain rounded bg-white p-0.5 shrink-0"
+              />
+            )}
+            <span>{displayBrandName}</span>
+            {subscriberAccentColor && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-sans font-semibold rounded bg-[#1E1C18] border border-[#38352E] text-[#D6D3C9]">
+                <SignatureColorDot color={subscriberAccentColor} sizeClass="w-2 h-2" />
+                {subscriberLabel && (
+                  <span className="hidden xl:inline max-w-[130px] truncate">
+                    {subscriberLabel}
+                  </span>
+                )}
+              </span>
+            )}
           </button>
 
           {/* Zone 2: Clean single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-4 lg:gap-6 text-xs lg:text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-3.5 lg:gap-5 text-xs lg:text-sm font-medium overflow-x-auto">
             {(
               [
                 ['calculator', t('Calculateur', 'الحاسبة')],
-                ['debitage', t('Débitage', 'التقطيع')],
-                ['profitability', t('Rentabilité Atelier', 'الربح والتكاليف')],
-                ['tariffs', t('Tarifs', 'التعريفات')],
+                ...(permissions.canViewDebitages
+                  ? ([['debitage', t('Débitage', 'التقطيع')]] as [AppView, string][])
+                  : []),
+                ...(permissions.canViewAtelierProfitability
+                  ? ([['profitability', t('Rentabilité Atelier', 'الربح والتكاليف')]] as [
+                      AppView,
+                      string,
+                    ][])
+                  : []),
+                ...(permissions.canEditMasterTarifs
+                  ? ([['tariffs', t('Tarifs', 'التعريفات')]] as [AppView, string][])
+                  : []),
                 ['history', t('Historique', 'السجل')],
                 ['devis', t('Devis Client', 'الاعتماد / الدوفي')],
                 ['contract', 'عقد اتفاق / Contrat'],
@@ -375,7 +896,7 @@ export default function App() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setView(id)}
+                onClick={() => void handleNavigateView(id)}
                 className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                   view === id
                     ? 'border-[#C49A5C] text-[#F5F3EE]'
@@ -387,8 +908,8 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Language Switcher + Install + Single Primary Action */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Language Switcher + Install + Update + Single Primary Action */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div
               className="inline-flex items-center rounded-md border border-[#38352E] bg-[#1E1C18] p-0.5 text-[11px] font-semibold"
               role="group"
@@ -418,10 +939,59 @@ export default function App() {
               </button>
             </div>
             <PWAInstallButton />
+            {!isLocalFile && (
+              <button
+                type="button"
+                disabled={updatingAppVersion}
+                onClick={() => void handleForceUpdateVersion()}
+                className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-[#D6D3C9] hover:text-white bg-[#1E1C18] hover:bg-[#2A2823] border border-[#38352E] rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+                title={t(
+                  'Mettre à jour la version PWA maintenant (données locales conservées)',
+                  'تحديث النسخة الآن مع الحفاظ على جميع البيانات واللون'
+                )}
+              >
+                <RefreshCw
+                  className={`w-3 h-3 text-[#C49A5C] ${updatingAppVersion ? 'animate-spin' : ''}`}
+                />
+                <span className="hidden lg:inline">
+                  {updatingAppVersion ? t('Mise à jour...', 'جاري التحديث...') : 'تحديث النسخة الآن'}
+                </span>
+              </button>
+            )}
+            {isAdmin && !isLocalFile && (
+              <button
+                type="button"
+                onClick={() => setAdminPanelOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-[#E6C58D] bg-[#24221E] hover:bg-[#2F2D28] border border-[#C49A5C]/40 rounded-md whitespace-nowrap shrink-0"
+                title={t('Espace Admin & Codes Abonnés', 'إدارة رموز المشتركين')}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t('Admin', 'الإدارة')}</span>
+              </button>
+            )}
+            {!isLocalFile && (
+              <button
+                type="button"
+                onClick={handleLockApp}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#B5B0A5] hover:text-white bg-[#1E1C18] border border-[#38352E] rounded-md whitespace-nowrap shrink-0"
+                title={
+                  isAdmin
+                    ? t('Verrouiller / Changer de session', 'قفل / تغيير الجلسة')
+                    : t('Verrouiller la session', 'قفل الجلسة')
+                }
+              >
+                <Lock className="w-3 h-3" />
+                <span className="hidden xl:inline">
+                  {t('Verrouiller', 'قفل')}
+                </span>
+              </button>
+            )}
             {view === 'devis' || view === 'contract' || view === 'debitage' ? (
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
+                  const ok = await verifyActiveSession('sensitive');
+                  if (!ok) return;
                   if (view === 'debitage') {
                     const prevTitle = document.title;
                     const safeRef = (devis.client.reference || 'SK_KOUZINA').replace(
@@ -452,7 +1022,7 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => setView('devis')}
+                onClick={() => void handleNavigateView('devis')}
                 className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 text-xs font-semibold text-[#141311] bg-[#C49A5C] hover:bg-[#D4AD70] rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
               >
                 <FileText className="w-3.5 h-3.5" />
@@ -468,9 +1038,18 @@ export default function App() {
           {(
             [
               ['calculator', t('Calculateur', 'الحاسبة')],
-              ['debitage', t('Débitage', 'التقطيع')],
-              ['profitability', t('Rentabilité Atelier', 'الربح والتكاليف')],
-              ['tariffs', t('Tarifs', 'التعريفات')],
+              ...(permissions.canViewDebitages
+                ? ([['debitage', t('Débitage', 'التقطيع')]] as [AppView, string][])
+                : []),
+              ...(permissions.canViewAtelierProfitability
+                ? ([['profitability', t('Rentabilité Atelier', 'الربح والتكاليف')]] as [
+                    AppView,
+                    string,
+                  ][])
+                : []),
+              ...(permissions.canEditMasterTarifs
+                ? ([['tariffs', t('Tarifs', 'التعريفات')]] as [AppView, string][])
+                : []),
               ['history', t('Historique', 'السجل')],
               ['devis', t('Devis Client', 'دوفي الزبون')],
               ['contract', 'عقد اتفاق / Contrat'],
@@ -479,7 +1058,7 @@ export default function App() {
             <button
               key={id}
               type="button"
-              onClick={() => setView(id)}
+              onClick={() => void handleNavigateView(id)}
               className={`px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap shrink-0 min-h-[38px] ${
                 view === id ? 'bg-[#C49A5C] text-[#141311] font-semibold' : 'text-[#B5B0A5] bg-[#24221E]'
               }`}
@@ -487,7 +1066,23 @@ export default function App() {
               {label}
             </button>
           ))}
+          {!isLocalFile && (
+            <button
+              type="button"
+              disabled={updatingAppVersion}
+              onClick={() => void handleForceUpdateVersion()}
+              className="lg:hidden inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-md whitespace-nowrap shrink-0 min-h-[38px] text-[#E6C58D] bg-[#24221E] border border-[#38352E]"
+            >
+              <RefreshCw className={`w-3 h-3 ${updatingAppVersion ? 'animate-spin' : ''}`} />
+              <span>تحديث النسخة الآن</span>
+            </button>
+          )}
         </div>
+        {updateOfflineNotice && (
+          <div className="bg-[#78350F] text-[#FEF3C7] text-xs px-4 py-2 text-center border-t border-[#F59E0B]/40">
+            {updateOfflineNotice}
+          </div>
+        )}
       </header>
 
       {/* Main Content */}
@@ -500,11 +1095,23 @@ export default function App() {
               <div className="lg:col-span-7 bg-[#141311] text-[#F5F3EE] rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-5 border border-[#2A2823]">
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[#B5B0A5]">
-                    <span className="text-[#C49A5C] font-medium">{tariffs.workshopSubtitle}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{tariffs.workshopAddress}</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono text-[#E8E4DA]">{devis.client.reference}</span>
+                    {tariffs.workshopSubtitle && (
+                      <span className="text-[#C49A5C] font-medium">{tariffs.workshopSubtitle}</span>
+                    )}
+                    {tariffs.workshopSubtitle && (tariffs.workshopCity || tariffs.workshopAddress) && (
+                      <span aria-hidden="true">·</span>
+                    )}
+                    {(tariffs.workshopCity || tariffs.workshopAddress) && (
+                      <span>{tariffs.workshopCity || tariffs.workshopAddress}</span>
+                    )}
+                    {devis.client.reference && (
+                      <>
+                        {(tariffs.workshopSubtitle || tariffs.workshopCity || tariffs.workshopAddress) && (
+                          <span aria-hidden="true">·</span>
+                        )}
+                        <span className="font-mono text-[#E8E4DA]">{devis.client.reference}</span>
+                      </>
+                    )}
                     <select
                       value={devis.status ?? 'en_attente'}
                       onChange={(e) =>
@@ -527,10 +1134,15 @@ export default function App() {
                   </h1>
                   <p className="text-xs sm:text-sm text-[#B5B0A5] max-w-xl">
                     {getProjectTypeLabel(devis.client.projectType, lang)} —{' '}
-                    {t(
-                      'Configurez vos caissons, plan de marbre, façades, charnières et accessoires BLAUER avec calcul instantané des marges.',
-                      'اضبط الصناديق، الرخام، الأبواب، المفصلات وإكسسوارات BLAUER مع حساب فوري للتكلفة وهامش الربح.'
-                    )}
+                    {isAdmin
+                      ? t(
+                          'Configurez vos caissons, plan de marbre, façades, charnières et accessoires BLAUER avec calcul instantané des marges.',
+                          'اضبط الصناديق، الرخام، الأبواب، المفصلات وإكسسوارات BLAUER مع حساب فوري للتكلفة وهامش الربح.'
+                        )
+                      : t(
+                          'Configurez vos caissons, plan de marbre, façades, charnières et accessoires BLAUER avec chiffrage instantané.',
+                          'اضبط الصناديق، الرخام، الأبواب، المفصلات وإكسسوارات BLAUER مع حساب فوري للتسعيرة.'
+                        )}
                   </p>
                 </div>
 
@@ -538,7 +1150,7 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                     <button
                       type="button"
-                      onClick={handleSaveToHistory}
+                      onClick={() => void handleSaveToHistory()}
                       className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#141311] bg-[#C49A5C] hover:bg-[#D4AD70] rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[40px] flex-1 sm:flex-initial"
                     >
                       {saveFeedback ? (
@@ -561,14 +1173,16 @@ export default function App() {
                       <FilePlus className="w-3.5 h-3.5" />
                       {t('Nouveau Devis', 'دوفي جديد')}
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleLoadSample}
-                      className="px-3 py-2 text-xs font-medium text-[#B5B0A5] hover:text-white bg-transparent border border-[#38352E] rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
-                    >
-                      {t('Exemple Cuisine', 'مثال مطبخ')}
-                    </button>
-                    {!isLocalFile && (
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={handleLoadSample}
+                        className="px-3 py-2 text-xs font-medium text-[#B5B0A5] hover:text-white bg-transparent border border-[#38352E] rounded-md transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+                      >
+                        {t('Exemple Cuisine', 'مثال مطبخ')}
+                      </button>
+                    )}
+                    {canExportHtml && (
                       <button
                         type="button"
                         onClick={handleDownloadOfflineAppHtml}
@@ -616,7 +1230,7 @@ export default function App() {
                   <div className="w-full h-48 lg:h-full bg-gradient-to-br from-[#23201B] via-[#1A1814] to-[#2E271E] flex items-center justify-center p-6 text-center">
                     <div>
                       <div className="text-sm font-semibold text-[#C49A5C]">
-                        {tariffs.workshopName}
+                        {displayBrandName}
                       </div>
                       <div className="text-xs text-[#B5B0A5] mt-1">{activeMedia.caption}</div>
                     </div>
@@ -626,7 +1240,9 @@ export default function App() {
                 <div className="absolute bottom-3.5 left-4 right-4 flex items-end justify-between gap-2 text-white">
                   <div>
                     <div className="text-[11px] text-[#E6C58D] font-medium">
-                      {t('Showroom & Atelier · Casablanca', 'المعرض والورشة · الدار البيضاء')}
+                      {tariffs.workshopCity || tariffs.workshopAddress
+                        ? `${t('Showroom & Atelier', 'المعرض والورشة')} · ${tariffs.workshopCity || tariffs.workshopAddress}`
+                        : t('Showroom & Atelier', 'المعرض والورشة')}
                     </div>
                     <div className="text-xs sm:text-sm font-medium text-white">
                       {activeMedia.caption}
@@ -730,7 +1346,13 @@ export default function App() {
                   ['marble', t('Marbre & Plan', 'الرخام'), Grid2x2],
                   ['doors', t('Portes & Charnières', 'الأبواب والمفصلات'), DoorOpen],
                   ['blauer', 'BLAUER', Package],
-                  ['logistics', t('Pose & Marges', 'التركيب والربح'), SlidersHorizontal],
+                  [
+                    'logistics',
+                    isAdmin
+                      ? t('Pose & Marges', 'التركيب والربح')
+                      : t('Pose, Transport & Remise', 'التركيب والنقل والتخفيض'),
+                    SlidersHorizontal,
+                  ],
                 ] as [CalcTab, string, typeof User][]
               ).map(([id, label, Icon]) => (
                 <button
@@ -763,6 +1385,7 @@ export default function App() {
                     tariffs={tariffs}
                     totals={totals}
                     onUpdate={setDevis}
+                    onUpdateTariffs={setTariffs}
                   />
                 )}
                 {calcTab === 'caissons' && (
@@ -770,6 +1393,7 @@ export default function App() {
                     devis={devis}
                     tariffs={tariffs}
                     totals={totals}
+                    isAdmin={isAdmin}
                     onUpdate={setDevis}
                     onUpdateTariffs={setTariffs}
                   />
@@ -804,6 +1428,7 @@ export default function App() {
                     devis={devis}
                     tariffs={tariffs}
                     totals={totals}
+                    isAdmin={isAdmin}
                     onUpdate={setDevis}
                   />
                 )}
@@ -909,108 +1534,110 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Quick Margin Slider & Internal Atelier Costs */}
-                <div className="pt-3.5 border-t border-[#2A2823] space-y-3">
-                  <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-[#B5B0A5]">{t('Marge Atelier', 'هامش الربح')}</span>
-                      <span className="font-mono font-semibold text-[#C49A5C]" dir="ltr">
-                        +{devis.logistics.marginPercent}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={70}
-                      value={devis.logistics.marginPercent}
-                      onChange={(e) =>
-                        setDevis((prev) => ({
-                          ...prev,
-                          logistics: { ...prev.logistics, marginPercent: Number(e.target.value) },
-                        }))
-                      }
-                      className="w-full accent-[#C49A5C]"
-                    />
-                  </div>
-
-                  {/* تكلفة الورشة الداخلية (مخفية على الزبون) */}
-                  <div className="bg-[#1E1C18] p-3 rounded-lg border border-[#2A2823] space-y-2">
-                    <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-[#C49A5C] font-semibold">
-                      <span>{'تكلفة الورشة (داخلي)'}</span>
-                      <span>{t('Masqué client', 'مخفي')}</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] text-[#A8A398] mb-0.5 truncate">
-                          {"اليد العاملة / Main d'œuvre"}
-                        </label>
-                        <NumericInput
-                          min={0}
-                          minOnBlur={0}
-                          fallbackOnBlur={0}
-                          value={devis.profitability?.laborCostMad ?? 0}
-                          onChange={(val) =>
-                            setDevis((prev) => ({
-                              ...prev,
-                              updatedAt: new Date().toISOString(),
-                              profitability: {
-                                ...(prev.profitability ?? createDefaultProfitability()),
-                                laborCostMad: val,
-                              },
-                            }))
-                          }
-                          className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[#141311] text-white border border-[#38352E] rounded focus:outline-none focus:border-[#D4AF37]"
-                        />
+                {/* Quick Margin Slider & Internal Atelier Costs (Strict Admin Only) */}
+                {isAdmin && (
+                  <div className="pt-3.5 border-t border-[#2A2823] space-y-3">
+                    <div>
+                      <div className="flex justify-between text-xs mb-1.5">
+                        <span className="text-[#B5B0A5]">{t('Marge Atelier', 'هامش الربح')}</span>
+                        <span className="font-mono font-semibold text-[#C49A5C]" dir="ltr">
+                          +{devis.logistics.marginPercent}%
+                        </span>
                       </div>
-                      <div>
-                        <label className="block text-[10px] text-[#A8A398] mb-0.5 truncate">
-                          {'التنقل والدولي / Transport'}
-                        </label>
-                        <NumericInput
-                          min={0}
-                          minOnBlur={0}
-                          fallbackOnBlur={0}
-                          value={devis.profitability?.transportMiscCostMad ?? 0}
-                          onChange={(val) =>
-                            setDevis((prev) => ({
-                              ...prev,
-                              updatedAt: new Date().toISOString(),
-                              profitability: {
-                                ...(prev.profitability ?? createDefaultProfitability()),
-                                transportMiscCostMad: val,
-                              },
-                            }))
-                          }
-                          className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[#141311] text-white border border-[#38352E] rounded focus:outline-none focus:border-[#D4AF37]"
-                        />
-                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={70}
+                        value={devis.logistics.marginPercent}
+                        onChange={(e) =>
+                          setDevis((prev) => ({
+                            ...prev,
+                            logistics: { ...prev.logistics, marginPercent: Number(e.target.value) },
+                          }))
+                        }
+                        className="w-full accent-[#C49A5C]"
+                      />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5 text-xs pt-2 border-t border-[#2A2823]">
-                      <div>
-                        <div className="text-[11px] text-[#A8A398]">{t('Coût Atelier', 'تكلفة الورشة')}</div>
-                        <div className="font-mono font-semibold tabular-nums text-white mt-0.5" dir="ltr">
-                          {formatMAD(totals.totalAtelierCost)}
+                    {/* تكلفة الورشة الداخلية (مخفية على الزبون) */}
+                    <div className="bg-[#1E1C18] p-3 rounded-lg border border-[#2A2823] space-y-2">
+                      <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-[#C49A5C] font-semibold">
+                        <span>{'تكلفة الورشة (داخلي)'}</span>
+                        <span>{t('Masqué client', 'مخفي')}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] text-[#A8A398] mb-0.5 truncate">
+                            {"اليد العاملة / Main d'œuvre"}
+                          </label>
+                          <NumericInput
+                            min={0}
+                            minOnBlur={0}
+                            fallbackOnBlur={0}
+                            value={devis.profitability?.laborCostMad ?? 0}
+                            onChange={(val) =>
+                              setDevis((prev) => ({
+                                ...prev,
+                                updatedAt: new Date().toISOString(),
+                                profitability: {
+                                  ...(prev.profitability ?? createDefaultProfitability()),
+                                  laborCostMad: val,
+                                },
+                              }))
+                            }
+                            className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[#141311] text-white border border-[#38352E] rounded focus:outline-none focus:border-[#D4AF37]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] text-[#A8A398] mb-0.5 truncate">
+                            {'التنقل والدولي / Transport'}
+                          </label>
+                          <NumericInput
+                            min={0}
+                            minOnBlur={0}
+                            fallbackOnBlur={0}
+                            value={devis.profitability?.transportMiscCostMad ?? 0}
+                            onChange={(val) =>
+                              setDevis((prev) => ({
+                                ...prev,
+                                updatedAt: new Date().toISOString(),
+                                profitability: {
+                                  ...(prev.profitability ?? createDefaultProfitability()),
+                                  transportMiscCostMad: val,
+                                },
+                              }))
+                            }
+                            className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[#141311] text-white border border-[#38352E] rounded focus:outline-none focus:border-[#D4AF37]"
+                          />
                         </div>
                       </div>
-                      <div>
-                        <div className="text-[11px] text-[#A8A398]">{t('Bénéfice Net', 'الربح الصافي')}</div>
-                        <div
-                          className={`font-mono font-semibold tabular-nums mt-0.5 ${
-                            totals.workshopMarginAmount >= 0 ? 'text-[#4ADE80]' : 'text-[#EF4444]'
-                          }`}
-                          dir="ltr"
-                        >
-                          {formatMAD(totals.workshopMarginAmount)}
+
+                      <div className="grid grid-cols-2 gap-2.5 text-xs pt-2 border-t border-[#2A2823]">
+                        <div>
+                          <div className="text-[11px] text-[#A8A398]">{t('Coût Atelier', 'تكلفة الورشة')}</div>
+                          <div className="font-mono font-semibold tabular-nums text-white mt-0.5" dir="ltr">
+                            {formatMAD(totals.totalAtelierCost)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-[#A8A398]">{t('Bénéfice Net', 'الربح الصافي')}</div>
+                          <div
+                            className={`font-mono font-semibold tabular-nums mt-0.5 ${
+                              totals.workshopMarginAmount >= 0 ? 'text-[#4ADE80]' : 'text-[#EF4444]'
+                            }`}
+                            dir="ltr"
+                          >
+                            {formatMAD(totals.workshopMarginAmount)}
+                          </div>
                         </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
 
                 <button
                   type="button"
-                  onClick={() => setView('devis')}
+                  onClick={() => void handleNavigateView('devis')}
                   className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 text-xs font-semibold text-[#141311] bg-[#C49A5C] hover:bg-[#D4AD70] rounded-lg transition-colors"
                 >
                   <FileText className="w-4 h-4" />
@@ -1030,29 +1657,37 @@ export default function App() {
           </div>
         )}
 
-        {view === 'debitage' && (
+        {permissions.canViewDebitages && view === 'debitage' && (
           <DebitageView
             devis={devis}
             tariffs={tariffs}
+            subscriberAccentColor={subscriberAccentColor}
+            subscriberLabel={subscriberLabel}
+            onVerifyBeforeSensitiveAction={() => verifyActiveSession('sensitive')}
             onUpdate={setDevis}
           />
         )}
 
-        {view === 'profitability' && (
+        {permissions.canViewAtelierProfitability && view === 'profitability' && (
           <ProfitabilityView
             devis={devis}
             tariffs={tariffs}
             totals={totals}
             onUpdate={setDevis}
-            onGoToDebitage={() => setView('debitage')}
+            onGoToDebitage={() => void handleNavigateView('debitage')}
           />
         )}
 
-        {view === 'tariffs' && (
+        {permissions.canEditMasterTarifs && view === 'tariffs' && (
           <TariffsEditor
             tariffs={tariffs}
+            isAdmin={isAdmin}
             onChange={setTariffs}
-            onResetDefaults={() => setTariffs(DEFAULT_TARIFFS)}
+            onResetDefaults={() =>
+              setTariffs(
+                isAdmin ? DEFAULT_TARIFFS : createBlankSubscriberTariffs(DEFAULT_TARIFFS)
+              )
+            }
           />
         )}
 
@@ -1061,6 +1696,7 @@ export default function App() {
             savedQuotes={savedQuotes}
             currentQuoteId={devis.id}
             tariffs={tariffs}
+            isAdmin={isAdmin}
             onLoadQuote={handleLoadQuote}
             onDuplicateQuote={handleDuplicateQuote}
             onDeleteQuote={handleDeleteQuote}
@@ -1074,6 +1710,10 @@ export default function App() {
             devis={devis}
             tariffs={tariffs}
             totals={totals}
+            canExportHtml={canExportHtml}
+            subscriberAccentColor={subscriberAccentColor}
+            subscriberLabel={subscriberLabel}
+            onVerifyBeforeSensitiveAction={() => verifyActiveSession('sensitive')}
             onBackToCalculator={() => setView('calculator')}
           />
         )}
@@ -1085,6 +1725,10 @@ export default function App() {
             totalClientNetToPay={totals.totalClientTTC}
             advancePaidMad={totals.advancePaidMad}
             remainingToPayMad={totals.remainingToPayMad}
+            canExportHtml={canExportHtml}
+            subscriberAccentColor={subscriberAccentColor}
+            subscriberLabel={subscriberLabel}
+            onVerifyBeforeSensitiveAction={() => verifyActiveSession('sensitive')}
             onUpdate={setDevis}
             onBackToCalculator={() => setView('calculator')}
           />
@@ -1095,10 +1739,12 @@ export default function App() {
       <footer className="no-print border-t border-[#E5E2DA] bg-white py-4 mt-12">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6E6A61]">
           <span>
-            {tariffs.workshopName} · {tariffs.workshopSubtitle} · {tariffs.workshopAddress}
+            {[displayBrandName, tariffs.workshopSubtitle, tariffs.workshopCity || tariffs.workshopAddress]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
           <div className="flex flex-wrap items-center gap-3">
-            {!isLocalFile && (
+            {canExportHtml && (
               <button
                 type="button"
                 onClick={handleDownloadOfflineAppHtml}
@@ -1135,13 +1781,42 @@ export default function App() {
           </div>
           <button
             type="button"
-            onClick={() => setView('devis')}
+            onClick={() => void handleNavigateView('devis')}
             className="inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#141311] bg-[#C49A5C] hover:bg-[#D4AD70] rounded-md whitespace-nowrap shrink-0 min-h-[42px]"
           >
             <FileText className="w-4 h-4" />
             {t('Voir Devis', 'عرض الدوفي')}
           </button>
         </div>
+      )}
+
+      {isAdmin && authSession && !isLocalFile && (
+        <AdminPanelModal
+          isOpen={adminPanelOpen}
+          adminToken={authSession.token}
+          onClose={() => setAdminPanelOpen(false)}
+          onResetSubscriberWorkspace={handleResetSubscriberWorkspace}
+          onOpenSubscriberGate={handleLockApp}
+        />
+      )}
+
+      {!isLocalFile && (
+        <AdminPinModal
+          isOpen={adminPinModalOpen}
+          adminConfigured={authStatus.adminConfigured}
+          onClose={() => setAdminPinModalOpen(false)}
+          onAuthenticated={(session, options) => {
+            setGateRevocationNotice(null);
+            setAdminPinModalOpen(false);
+            setAuthSession(session);
+            if (session.role === 'admin' && options?.openAdminDashboard) {
+              setAdminPanelOpen(true);
+            }
+          }}
+          onAdminConfigured={() => {
+            refreshAuthStatus();
+          }}
+        />
       )}
 
       <OfflineIndicator />
