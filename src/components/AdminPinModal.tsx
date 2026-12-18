@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Loader2, Lock, ShieldCheck, X } from 'lucide-react';
 import { useLanguage } from '../utils/i18n';
+import {
+  DEFAULT_ADMIN_PIN,
+  changeLocalAdminPin,
+  loginLocalAdmin,
+} from '../utils/localAuthStore';
 import type { AuthSession } from './AccessGateView';
 
 interface AdminPinModalProps {
@@ -22,7 +27,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
   onAdminConfigured,
 }) => {
   const { t } = useLanguage();
-  const [localConfigured, setLocalConfigured] = useState(adminConfigured);
+  const [localConfigured, setLocalConfigured] = useState(adminConfigured || true);
   const [adminPin, setAdminPin] = useState('');
   const [setupPin, setSetupPin] = useState('');
   const [setupPinConfirm, setSetupPinConfirm] = useState('');
@@ -30,7 +35,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setLocalConfigured(adminConfigured);
+    setLocalConfigured(true || adminConfigured);
   }, [adminConfigured]);
 
   useEffect(() => {
@@ -44,32 +49,23 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
 
   if (!isOpen) return null;
 
-  const verifyPinAndEnter = async (pinToCheck: string): Promise<boolean> => {
+  const verifyPinAndEnter = (pinToCheck: string): boolean => {
     const cleanPin = pinToCheck.trim();
     if (!cleanPin) {
       setError(t('Veuillez saisir le code PIN.', 'المرجو إدخال الرمز السري.'));
       return false;
     }
-    const resp = await fetch('/api/auth/admin/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: cleanPin }),
-    });
-    const data = (await resp.json().catch(() => ({}))) as {
-      error?: string;
-      token?: string;
-      subscriberId?: string;
-    };
-    if (!resp.ok || !data.token) {
-      setError(data.error || t('Code PIN incorrect.', 'الرمز السري غير صحيح.'));
+    const result = loginLocalAdmin(cleanPin);
+    if (!result.ok) {
+      setError(result.error);
       return false;
     }
     onAuthenticated(
       {
-        token: data.token,
+        token: result.session.token,
         role: 'admin',
-        subscriberId: data.subscriberId || 'ADMIN',
-        createdAt: Date.now(),
+        subscriberId: result.session.subscriberId,
+        createdAt: result.session.createdAt,
       },
       { openAdminDashboard: true }
     );
@@ -77,21 +73,19 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
     return true;
   };
 
-  const handleLoginSubmit = async (e: React.FormEvent) => {
+  const handleLoginSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError(null);
     setSubmitting(true);
     try {
-      await verifyPinAndEnter(adminPin);
-    } catch {
-      setError(t('Erreur réseau. Veuillez réessayer.', 'خطأ في الاتصال. حاول مرة أخرى.'));
+      verifyPinAndEnter(adminPin);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSetupSubmit = async (e: React.FormEvent) => {
+  const handleSetupSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError(null);
@@ -118,45 +112,16 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
 
     setSubmitting(true);
     try {
-      const resp = await fetch('/api/auth/admin/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        token?: string;
-        subscriberId?: string;
-      };
-
-      if (resp.status === 409) {
+      const updated = changeLocalAdminPin(DEFAULT_ADMIN_PIN, pin);
+      if (!updated.ok) {
         setLocalConfigured(true);
         onAdminConfigured?.();
-        const ok = await verifyPinAndEnter(pin);
-        if (!ok) {
-          setAdminPin('');
-        }
-        return;
-      }
-
-      if (!resp.ok || !data.token) {
-        setError(data.error || t('Impossible de configurer le PIN.', 'تعذر إعداد الرمز السري.'));
+        verifyPinAndEnter(pin);
         return;
       }
       setLocalConfigured(true);
       onAdminConfigured?.();
-      onAuthenticated(
-        {
-          token: data.token,
-          role: 'admin',
-          subscriberId: data.subscriberId || 'ADMIN',
-          createdAt: Date.now(),
-        },
-        { openAdminDashboard: true }
-      );
-      onClose();
-    } catch {
-      setError(t('Erreur réseau. Veuillez réessayer.', 'خطأ في الاتصال. حاول مرة أخرى.'));
+      verifyPinAndEnter(pin);
     } finally {
       setSubmitting(false);
     }

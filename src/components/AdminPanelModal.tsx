@@ -21,13 +21,22 @@ import {
 } from 'lucide-react';
 import {
   FALLBACK_PUBLIC_APP_URL,
+  ensureDefaultPublicAppUrlStored,
   getDefaultPublicAppUrl,
   inspectAndSanitizeAppUrl,
-  loadStoredPublicAppUrl,
   saveStoredPublicAppUrl,
 } from '../utils/appUrl';
 import { copyTextRobust } from '../utils/clipboard';
 import { useLanguage } from '../utils/i18n';
+import {
+  changeLocalAdminPin,
+  createLocalSubscriber,
+  deleteLocalSubscriber,
+  getLocalAdminMasterCode,
+  listLocalSubscribers,
+  setLocalAdminMasterCode,
+  updateLocalSubscriber,
+} from '../utils/localAuthStore';
 import { forceUpdatePWAVersion } from '../utils/pwaUpdate';
 import { isValidIsoDateYyyyMmDd } from '../utils/subscriberBackup';
 import { SubscriberBackupModal } from './SubscriberBackupModal';
@@ -59,19 +68,7 @@ interface AdminPanelModalProps {
 }
 
 function resolveInitialAdminAppUrl(): { url: string; wasBlocked: boolean } {
-  const defaultOriginUrl = getDefaultPublicAppUrl();
-  const stored = loadStoredPublicAppUrl();
-  if (stored) {
-    return { url: stored, wasBlocked: false };
-  }
-  if (typeof window === 'undefined') {
-    return { url: defaultOriginUrl, wasBlocked: false };
-  }
-  const checked = inspectAndSanitizeAppUrl(
-    window.location.origin || window.location.href,
-    defaultOriginUrl
-  );
-  return { url: checked.cleanUrl, wasBlocked: checked.wasBlocked };
+  return ensureDefaultPublicAppUrlStored();
 }
 
 export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
@@ -138,50 +135,20 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   );
   const cleanAppUrl = cleanUrlEvaluation.cleanUrl;
 
-  const fetchCodes = async () => {
-    if (!adminToken) return;
+  const fetchCodes = () => {
     setLoading(true);
     setError(null);
     try {
-      const resp = await fetch('/api/auth/admin/subscriber-codes', {
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        appUrl?: string;
-        codes?: SubscriberCodeMeta[];
-        hasEnvSubscriberCode?: boolean;
-        adminMasterCode?: string;
-      };
-      if (!resp.ok) {
-        setError(data.error || t('Erreur de chargement.', 'خطأ في التحميل.'));
-        return;
-      }
-      setCodes(data.codes ?? []);
-      setHasEnvSubCode(Boolean(data.hasEnvSubscriberCode));
-      setStoredMasterCode(data.adminMasterCode ?? '');
+      const localList = listLocalSubscribers();
+      setCodes(localList);
+      setHasEnvSubCode(false);
+      setStoredMasterCode(getLocalAdminMasterCode());
 
-      const storedLocal = loadStoredPublicAppUrl();
-      if (storedLocal) {
-        setAppUrl(storedLocal);
-      } else if (data.appUrl && data.appUrl.trim()) {
-        const checkedServer = inspectAndSanitizeAppUrl(
-          data.appUrl.trim(),
-          FALLBACK_PUBLIC_APP_URL
-        );
-        setAppUrl(checkedServer.cleanUrl);
-        if (checkedServer.wasBlocked) {
-          setBlockedUrlNotice(true);
-        }
-      } else {
-        const initial = resolveInitialAdminAppUrl();
-        setAppUrl(initial.url);
-        if (initial.wasBlocked) {
-          setBlockedUrlNotice(true);
-        }
+      const initial = ensureDefaultPublicAppUrlStored();
+      setAppUrl(initial.url);
+      if (initial.wasBlocked) {
+        setBlockedUrlNotice(true);
       }
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
     } finally {
       setLoading(false);
     }
@@ -196,13 +163,13 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       const initial = resolveInitialAdminAppUrl();
       setAppUrl(initial.url);
       setBlockedUrlNotice(initial.wasBlocked);
-      void fetchCodes();
+      fetchCodes();
     }
-  }, [isOpen, adminToken]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const handleSaveAppUrl = async (overrideUrl?: string) => {
+  const handleSaveAppUrl = (overrideUrl?: string) => {
     const rawCandidate = overrideUrl ?? appUrl;
     const evaluation = inspectAndSanitizeAppUrl(
       rawCandidate,
@@ -210,43 +177,16 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     );
     const targetUrl = saveStoredPublicAppUrl(evaluation.cleanUrl);
     setAppUrl(targetUrl);
-    if (evaluation.wasBlocked) {
-      setBlockedUrlNotice(true);
-    } else {
-      setBlockedUrlNotice(false);
-    }
+    setBlockedUrlNotice(evaluation.wasBlocked);
 
     setSavingUrl(true);
     setError(null);
-    try {
-      const resp = await fetch('/api/auth/admin/settings', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ appUrl: targetUrl }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        appUrl?: string;
-      };
-      if (resp.ok && data.appUrl) {
-        const serverSaved = saveStoredPublicAppUrl(data.appUrl);
-        setAppUrl(serverSaved);
-      }
-      setUrlSavedTick(true);
-      window.setTimeout(() => setUrlSavedTick(false), 2200);
-    } catch {
-      // localStorage already saved targetUrl cleanly
-      setUrlSavedTick(true);
-      window.setTimeout(() => setUrlSavedTick(false), 2200);
-    } finally {
-      setSavingUrl(false);
-    }
+    setUrlSavedTick(true);
+    window.setTimeout(() => setUrlSavedTick(false), 2200);
+    setSavingUrl(false);
   };
 
-  const handleCreateCode = async (autoGenerate: boolean) => {
+  const handleCreateCode = (autoGenerate: boolean) => {
     if (!autoGenerate && newCodeInput.trim().length < 4) {
       setError(
         t(
@@ -271,62 +211,27 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setCreatedPlainCode(null);
     setLoading(true);
     try {
-      const resp = await fetch('/api/auth/admin/subscriber-codes', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          label: newLabel.trim() || undefined,
-          autoGenerate,
-          accentColor: effectiveNewColor,
-          ...(cleanExp ? { expiresAt: cleanExp } : {}),
-          ...(!autoGenerate ? { code: newCodeInput.trim() } : {}),
-        }),
+      const result = createLocalSubscriber({
+        label: newLabel.trim() || undefined,
+        autoGenerate,
+        accentColor: effectiveNewColor,
+        expiresAt: cleanExp || null,
+        code: !autoGenerate ? newCodeInput.trim() : undefined,
       });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        code?: SubscriberCodeMeta;
-        plainCodeOnce?: string;
-      };
-      if (!resp.ok || !data.code) {
-        setError(
-          data.error ||
-            t(
-              "Échec de l'enregistrement de l'abonné dans la base de données.",
-              'تعذر حفظ المشترك في قاعدة البيانات Cloud SQL.'
-            )
-        );
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
-      const savedCode = data.plainCodeOnce || data.code.accessCode || '';
-      if (!savedCode) {
-        setError(
-          t(
-            "Le serveur n'a pas renvoyé le code enregistré.",
-            'لم يُرجع الخادم الرمز المحفوظ. يرجى إعادة المحاولة.'
-          )
-        );
-        return;
-      }
-      setCodes((prev) => [data.code!, ...prev.filter((c) => c.id !== data.code!.id)]);
+      setCodes((prev) => [result.code, ...prev.filter((c) => c.id !== result.code.id)]);
       setNewLabel('');
       setNewCodeInput('');
       setNewExpiresAt('');
       setNewColorOverride(null);
-      setCreatedPlainCode(savedCode);
+      setCreatedPlainCode(result.plainCodeOnce);
       setSuccessMsg(
         t(
-          'Abonné enregistré dans Cloud SQL avec succès ! Vous pouvez copier le lien ou l’invitation WhatsApp.',
-          'تم حفظ المشترك بنجاح في قاعدة البيانات Cloud SQL! يمكنك الآن نسخ الرابط أو دعوة واتساب أو الدخول بالرمز.'
-        )
-      );
-    } catch {
-      setError(
-        t(
-          'Erreur réseau lors de la sauvegarde dans la base de données.',
-          'خطأ في الاتصال أثناء حفظ المشترك في قاعدة البيانات.'
+          'Abonné enregistré avec succès dans ce navigateur ! Vous pouvez copier le lien ou l’invitation WhatsApp.',
+          'تم حفظ المشترك بنجاح في المتصفح! يمكنك الآن نسخ الرابط أو دعوة واتساب أو الدخول بالرمز فوراً.'
         )
       );
     } finally {
@@ -334,65 +239,35 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     }
   };
 
-  const handleToggleActive = async (item: SubscriberCodeMeta) => {
+  const handleToggleActive = (item: SubscriberCodeMeta) => {
     setError(null);
-    try {
-      const resp = await fetch(`/api/auth/admin/subscriber-codes/${item.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ active: !item.active }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        code?: SubscriberCodeMeta;
-      };
-      if (!resp.ok || !data.code) {
-        setError(data.error || t('Mise à jour impossible.', 'تعذر التحديث.'));
-        return;
-      }
-      setCodes((prev) => prev.map((c) => (c.id === item.id ? data.code! : c)));
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
+    const result = updateLocalSubscriber(item.id, { active: !item.active });
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    setCodes((prev) => prev.map((c) => (c.id === item.id ? result.code : c)));
   };
 
-  const handleUpdateColor = async (item: SubscriberCodeMeta, hexColor: string) => {
+  const handleUpdateColor = (item: SubscriberCodeMeta, hexColor: string) => {
     const cleanHex = normalizeSignatureColor(hexColor);
     if (!cleanHex) return;
     setError(null);
-    try {
-      const resp = await fetch(`/api/auth/admin/subscriber-codes/${item.id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ accentColor: cleanHex }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        code?: SubscriberCodeMeta;
-      };
-      if (!resp.ok || !data.code) {
-        setError(data.error || t('Mise à jour de couleur impossible.', 'تعذر تحديث اللون.'));
-        return;
-      }
-      setCodes((prev) => prev.map((c) => (c.id === item.id ? data.code! : c)));
-      setSuccessMsg(
-        t(
-          `Couleur signature mise à jour pour « ${item.label} ».`,
-          `تم تحديث لون التوقيع الخاص بـ « ${item.label} ».`
-        )
-      );
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
+    const result = updateLocalSubscriber(item.id, { accentColor: cleanHex });
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    setCodes((prev) => prev.map((c) => (c.id === item.id ? result.code : c)));
+    setSuccessMsg(
+      t(
+        `Couleur signature mise à jour pour « ${item.label} ».`,
+        `تم تحديث لون التوقيع الخاص بـ « ${item.label} ».`
+      )
+    );
   };
 
-  const handleUpdateCodeSecret = async (id: string) => {
+  const handleUpdateCodeSecret = (id: string) => {
     if (editNewCodeValue.trim().length < 4) {
       setError(
         t(
@@ -403,39 +278,25 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       return;
     }
     setError(null);
-    try {
-      const resp = await fetch(`/api/auth/admin/subscriber-codes/${id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ newCode: editNewCodeValue.trim() }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        code?: SubscriberCodeMeta;
-      };
-      if (!resp.ok || !data.code) {
-        setError(data.error || t('Modification impossible.', 'تعذر التعديل.'));
-        return;
-      }
-      setCodes((prev) => prev.map((c) => (c.id === id ? data.code! : c)));
-      setCreatedPlainCode(editNewCodeValue.trim());
-      setEditingCodeId(null);
-      setEditNewCodeValue('');
-      setSuccessMsg(
-        t(
-          'Code modifié avec succès (couleur et données conservées).',
-          'تم تغيير الرمز بنجاح مع الحفاظ على اللون والبيانات.'
-        )
-      );
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
+    const nextCode = editNewCodeValue.trim();
+    const result = updateLocalSubscriber(id, { newCode: nextCode });
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    setCodes((prev) => prev.map((c) => (c.id === id ? result.code : c)));
+    setCreatedPlainCode(nextCode);
+    setEditingCodeId(null);
+    setEditNewCodeValue('');
+    setSuccessMsg(
+      t(
+        'Code modifié avec succès (couleur et données conservées).',
+        'تم تغيير الرمز بنجاح مع الحفاظ على اللون والبيانات.'
+      )
+    );
   };
 
-  const handleUpdateExpiresAt = async (id: string, nextDate: string) => {
+  const handleUpdateExpiresAt = (id: string, nextDate: string) => {
     const cleanExp = nextDate.trim();
     if (cleanExp && !isValidIsoDateYyyyMmDd(cleanExp)) {
       setError(
@@ -447,49 +308,26 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       return;
     }
     setError(null);
-    try {
-      const resp = await fetch(`/api/auth/admin/subscriber-codes/${id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ expiresAt: cleanExp || null }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        code?: SubscriberCodeMeta;
-      };
-      if (!resp.ok || !data.code) {
-        setError(data.error || t('Mise à jour impossible.', 'تعذر التحديث.'));
-        return;
-      }
-      setCodes((prev) => prev.map((c) => (c.id === id ? data.code! : c)));
-      setEditingExpiresId(null);
-      setEditExpiresValue('');
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
+    const result = updateLocalSubscriber(id, { expiresAt: cleanExp || null });
+    if (!result.ok) {
+      setError(result.error);
+      return;
     }
+    setCodes((prev) => prev.map((c) => (c.id === id ? result.code : c)));
+    setEditingExpiresId(null);
+    setEditExpiresValue('');
   };
 
-  const handleDeleteCode = async (id: string) => {
+  const handleDeleteCode = (id: string) => {
     setError(null);
-    try {
-      const resp = await fetch(`/api/auth/admin/subscriber-codes/${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      if (!resp.ok) {
-        setError(t('Suppression impossible.', 'تعذر الحذف.'));
-        return;
-      }
-      setCodes((prev) => prev.filter((c) => c.id !== id));
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
+    if (!deleteLocalSubscriber(id)) {
+      setError(t('Suppression impossible.', 'تعذر الحذف.'));
+      return;
     }
+    setCodes((prev) => prev.filter((c) => c.id !== id));
   };
 
-  const handleChangeAdminPin = async (e: React.FormEvent) => {
+  const handleChangeAdminPin = (e: React.FormEvent) => {
     e.preventDefault();
     if (nextPin.trim().length < 4 || changingPin) {
       setError(t('Nouveau PIN : minimum 4 caractères.', 'الرمز الجديد: 4 أحرف على الأقل.'));
@@ -499,27 +337,14 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
     setSuccessMsg(null);
     setChangingPin(true);
     try {
-      const resp = await fetch('/api/auth/admin/change-pin', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          currentPin: currentPin.trim(),
-          newPin: nextPin.trim(),
-        }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as { error?: string };
-      if (!resp.ok) {
-        setError(data.error || t('Erreur de modification du PIN.', 'تعذر تغيير الرمز السري.'));
+      const result = changeLocalAdminPin(currentPin.trim(), nextPin.trim());
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
       setCurrentPin('');
       setNextPin('');
       setSuccessMsg(t('Code PIN Admin mis à jour.', 'تم تحديث الرمز السري للإدارة بنجاح.'));
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
     } finally {
       setChangingPin(false);
     }
@@ -1221,7 +1046,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                   <button
                     type="button"
                     disabled={savingMasterCode || !masterCodeInput.trim()}
-                    onClick={async () => {
+                    onClick={() => {
                       if (masterCodeInput.trim().length < 4) {
                         setError(t('Minimum 4 caractères.', '4 أحرف على الأقل.'));
                         return;
@@ -1230,23 +1055,12 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                       setSuccessMsg(null);
                       setSavingMasterCode(true);
                       try {
-                        const resp = await fetch('/api/auth/admin/master-code', {
-                          method: 'POST',
-                          headers: {
-                            'Content-Type': 'application/json',
-                            Authorization: `Bearer ${adminToken}`,
-                          },
-                          body: JSON.stringify({ masterCode: masterCodeInput.trim() }),
-                        });
-                        const data = (await resp.json().catch(() => ({}))) as {
-                          error?: string;
-                          adminMasterCode?: string;
-                        };
-                        if (!resp.ok) {
-                          setError(data.error || t('Erreur.', 'خطأ.'));
+                        const result = setLocalAdminMasterCode(masterCodeInput.trim());
+                        if (!result.ok) {
+                          setError(result.error);
                           return;
                         }
-                        setStoredMasterCode(data.adminMasterCode || masterCodeInput.trim());
+                        setStoredMasterCode(result.adminMasterCode);
                         setMasterCodeInput('');
                         setSuccessMsg(
                           t(
@@ -1254,8 +1068,6 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                             'تم حفظ الرمز الرئيسي السري بنجاح.'
                           )
                         );
-                      } catch {
-                        setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
                       } finally {
                         setSavingMasterCode(false);
                       }

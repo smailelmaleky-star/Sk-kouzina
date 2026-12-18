@@ -9,6 +9,7 @@ import {
 import { useLanguage } from '../utils/i18n';
 import { forceUpdatePWAVersion } from '../utils/pwaUpdate';
 import { AdminPinModal } from './AdminPinModal';
+import { loginLocalWithCode } from '../utils/localAuthStore';
 
 export interface AuthSession {
   token: string;
@@ -17,6 +18,7 @@ export interface AuthSession {
   subLabel?: string;
   accentColor?: string;
   logoUrl?: string;
+  codeStamp?: string;
   createdAt?: number;
 }
 
@@ -88,59 +90,36 @@ export const AccessGateView: React.FC<AccessGateViewProps> = ({
     }
   };
 
-  const handleCodeSubmit = async (e: React.FormEvent) => {
+  const handleCodeSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanCode = accessCode.trim();
     if (!cleanCode || submitting) return;
     setError(null);
     setSubmitting(true);
     try {
-      const resp = await fetch('/api/auth/subscriber/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: cleanCode }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        token?: string;
-        role?: 'subscriber';
-        subscriberId?: string;
-        subLabel?: string;
-        accentColor?: string;
-        logoUrl?: string;
-        adminPortalChallenge?: boolean;
-      };
+      const result = loginLocalWithCode(cleanCode);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
 
-      // Hidden method 1A: secret master code entered in the login field opens Admin PIN verification
-      if (resp.ok && data.adminPortalChallenge) {
+      // Hidden method 1A: secret master code (or admin PIN) entered in login field opens Admin PIN verification
+      if (result.adminPortalChallenge) {
         setAccessCode('');
         setError(null);
         setAdminPinModalOpen(true);
         return;
       }
 
-      if (!resp.ok || !data.token) {
-        setError(
-          data.error ||
-            t(
-              "Code d'accès invalide ou révoqué.",
-              'رمز الدخول غير صحيح أو موقوف.'
-            )
-        );
-        return;
-      }
-
       onAuthenticated({
-        token: data.token,
+        token: result.session.token,
         role: 'subscriber',
-        subscriberId: data.subscriberId,
-        subLabel: data.subLabel,
-        accentColor: data.accentColor,
-        logoUrl: data.logoUrl,
-        createdAt: Date.now(),
+        subscriberId: result.session.subscriberId,
+        subLabel: result.session.subLabel,
+        accentColor: result.session.accentColor,
+        codeStamp: result.session.codeStamp,
+        createdAt: result.session.createdAt,
       });
-    } catch {
-      setError(t('Erreur réseau. Veuillez réessayer.', 'خطأ في الاتصال. حاول مرة أخرى.'));
     } finally {
       setSubmitting(false);
     }
@@ -245,8 +224,8 @@ export const AccessGateView: React.FC<AccessGateViewProps> = ({
       <div className="text-center text-[11px] text-[#78746B] mt-6 flex flex-col items-center gap-2">
         <span>
           {t(
-            'Authentification vérifiée côté serveur · Données locales isolées',
-            'تحقق أمني من الخادم · بيانات محلية محفوظة'
+            'Accès sécurisé · Données locales isolées',
+            'حماية الدخول · بيانات محلية معزولة'
           )}
         </span>
         <div className="flex items-center gap-2">

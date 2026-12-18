@@ -59,6 +59,12 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { AccessGateView, AuthSession } from './components/AccessGateView';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { AdminPinModal } from './components/AdminPinModal';
+import {
+  hasAnyActiveLocalSubscriber,
+  isLocalAdminConfigured,
+  verifyLocalSession,
+} from './utils/localAuthStore';
+import { ensureDefaultPublicAppUrlStored } from './utils/appUrl';
 import { SignatureAccentBar, SignatureColorDot } from './components/SignatureAccent';
 import { getUiPermissions, getWorkspaceKeyId, getWorkspaceStorageKeys } from './utils/authGate';
 import { deleteMyQuote, isUuidString, loadMyQuotes, saveMyQuote } from './utils/cloudQuotes';
@@ -163,11 +169,11 @@ export default function App() {
     loading: boolean;
     adminConfigured: boolean;
     hasSubscriberAccess: boolean;
-  }>({
-    loading: !isLocalFile,
-    adminConfigured: false,
-    hasSubscriberAccess: false,
-  });
+  }>(() => ({
+    loading: false,
+    adminConfigured: isLocalAdminConfigured(),
+    hasSubscriberAccess: hasAnyActiveLocalSubscriber(),
+  }));
 
   const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
     isLocalFile ? { token: 'offline', role: 'admin', subscriberId: 'ADMIN' } : null
@@ -214,30 +220,12 @@ export default function App() {
   const [exportingAppHtml, setExportingAppHtml] = useState(false);
 
   const refreshAuthStatus = useCallback(() => {
-    if (isLocalFile) return;
-    fetch('/api/auth/status', { cache: 'no-store' })
-      .then(async (r) => {
-        if (!r.ok) throw new Error('status_error');
-        return (await r.json()) as {
-          adminConfigured?: boolean;
-          hasSubscriberAccess?: boolean;
-        };
-      })
-      .then((d) => {
-        setAuthStatus({
-          loading: false,
-          adminConfigured: Boolean(d.adminConfigured),
-          hasSubscriberAccess: Boolean(d.hasSubscriberAccess),
-        });
-      })
-      .catch(() => {
-        setAuthStatus((prev) => ({
-          loading: false,
-          adminConfigured: prev.adminConfigured,
-          hasSubscriberAccess: prev.hasSubscriberAccess,
-        }));
-      });
-  }, [isLocalFile]);
+    setAuthStatus({
+      loading: false,
+      adminConfigured: isLocalAdminConfigured(),
+      hasSubscriberAccess: hasAnyActiveLocalSubscriber(),
+    });
+  }, []);
 
   const verifyActiveSession = useCallback(
     async (_mode: 'background' | 'sensitive'): Promise<boolean> => {
@@ -245,72 +233,36 @@ export default function App() {
       const current = authSessionRef.current;
       if (!current) return false;
       if (current.role !== 'subscriber') return true;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        return true;
+
+      const check = verifyLocalSession(current);
+      if (!check.valid) {
+        setGateRevocationNotice(check.error);
+        setAdminPanelOpen(false);
+        setAuthSession(null);
+        refreshAuthStatus();
+        return false;
       }
 
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), 5000);
-      try {
-        const resp = await fetch('/api/auth/verify-session', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${current.token}` },
-          cache: 'no-store',
-          signal: controller.signal,
-        });
-        const data = (await resp.json().catch(() => ({}))) as {
-          valid?: boolean;
-          reason?: string;
-          error?: string;
-          subscriberId?: string;
-          subLabel?: string;
-          accentColor?: string;
-        };
-
-        if (resp.status === 401 || resp.status === 403 || data.valid === false) {
-          setGateRevocationNotice(
-            data.error ||
-              "Votre accès abonné a été suspendu, modifié ou révoqué. Vos brouillons locaux sont conservés. / تم تعليق أو تعديل رمز الاشتراك الخاص بك. مسوداتك المحلية محفوظة."
-          );
-          setAdminPanelOpen(false);
-          setAuthSession(null);
-          refreshAuthStatus();
-          return false;
-        }
-
-        if (resp.ok && data.valid) {
-          const nextSubId = data.subscriberId || current.subscriberId;
-          const nextLabel = data.subLabel || current.subLabel;
-          const nextColor = data.accentColor || current.accentColor;
-          if (
-            nextSubId !== current.subscriberId ||
-            nextLabel !== current.subLabel ||
-            nextColor !== current.accentColor
-          ) {
-            setAuthSession((prev) =>
-              prev && prev.role === 'subscriber'
-                ? {
-                    ...prev,
-                    subscriberId: nextSubId,
-                    subLabel: nextLabel,
-                    accentColor: nextColor,
-                  }
-                : prev
-            );
-          }
-        }
-        return true;
-      } catch {
-        // Network error / offline: preserve active session until connectivity returns
-        return true;
-      } finally {
-        window.clearTimeout(timer);
+      const nextLabel = check.subLabel || current.subLabel;
+      const nextColor = check.accentColor || current.accentColor;
+      if (nextLabel !== current.subLabel || nextColor !== current.accentColor) {
+        setAuthSession((prev) =>
+          prev && prev.role === 'subscriber'
+            ? {
+                ...prev,
+                subLabel: nextLabel,
+                accentColor: nextColor,
+              }
+            : prev
+        );
       }
+      return true;
     },
     [isLocalFile, refreshAuthStatus]
   );
 
   useEffect(() => {
+    ensureDefaultPublicAppUrlStored();
     refreshAuthStatus();
   }, [refreshAuthStatus]);
 

@@ -10,9 +10,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { FALLBACK_PUBLIC_APP_URL, saveStoredPublicAppUrl } from '../utils/appUrl';
+import { FALLBACK_PUBLIC_APP_URL } from '../utils/appUrl';
 import { copyTextRobust } from '../utils/clipboard';
 import { useLanguage } from '../utils/i18n';
+import {
+  buildLocalSubscribersExportPayload,
+  importLocalSubscribersPayload,
+} from '../utils/localAuthStore';
 import {
   SubscriberBackupPayload,
   validateSubscriberBackupJson,
@@ -96,48 +100,36 @@ export const SubscriberBackupModal: React.FC<SubscriberBackupModalProps> = ({
     setSuccess(null);
     setExporting(true);
     try {
-      const resp = await fetch('/api/auth/admin/export-subscribers', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({ pin: pin.trim() }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        payload?: SubscriberBackupPayload;
-      };
-      if (!resp.ok || !data.payload) {
-        setError(
-          data.error || t('Vérification PIN refusée ou export impossible.', 'رمز PIN غير صحيح أو تعذر التصدير.')
-        );
+      const result = buildLocalSubscribersExportPayload(
+        pin.trim(),
+        currentAppUrl || FALLBACK_PUBLIC_APP_URL
+      );
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
 
       if (copyOnly) {
-        const res = await copyTextRobust(JSON.stringify(data.payload, null, 2));
+        const res = await copyTextRobust(JSON.stringify(result.payload, null, 2));
         if (res.copied) {
           setCopiedJsonTick(true);
           window.setTimeout(() => setCopiedJsonTick(false), 2000);
         }
         setSuccess(
           t(
-            `Sauvegarde JSON copiée (${data.payload.subscribers.length} abonnés, sans PIN Admin ni HTML).`,
-            `تم نسخ ملف النسخ الاحتياطي (${data.payload.subscribers.length} مشترك، بدون PIN الإدارة).`
+            `Sauvegarde JSON copiée (${result.payload.subscribers.length} abonnés, sans PIN Admin ni HTML).`,
+            `تم نسخ ملف النسخ الاحتياطي (${result.payload.subscribers.length} مشترك، بدون PIN الإدارة).`
           )
         );
       } else {
-        triggerJsonDownload(data.payload);
+        triggerJsonDownload(result.payload);
         setSuccess(
           t(
-            `Fichier JSON exporté (${data.payload.subscribers.length} abonnés, URL nettoyée).`,
-            `تم تصدير ملف المشتركين بنجاح (${data.payload.subscribers.length} مشترك).`
+            `Fichier JSON exporté (${result.payload.subscribers.length} abonnés, URL nettoyée).`,
+            `تم تصدير ملف المشتركين بنجاح (${result.payload.subscribers.length} مشترك).`
           )
         );
       }
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
     } finally {
       setExporting(false);
     }
@@ -161,7 +153,7 @@ export const SubscriberBackupModal: React.FC<SubscriberBackupModalProps> = ({
     e.target.value = '';
   };
 
-  const handleImport = async () => {
+  const handleImport = () => {
     if (!pin.trim()) {
       setError(
         t(
@@ -185,53 +177,29 @@ export const SubscriberBackupModal: React.FC<SubscriberBackupModalProps> = ({
     setSuccess(null);
     setImporting(true);
     try {
-      const resp = await fetch('/api/auth/admin/import-subscribers', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify({
-          pin: pin.trim(),
-          mode,
-          payload: clientValidation.payload,
-        }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        error?: string;
-        details?: string[];
-        importedCount?: number;
-        appUrl?: string;
-        urlWasCleaned?: boolean;
-        codes?: SubscriberCodeExportItem[];
-      };
-      if (!resp.ok || !data.codes) {
-        const msg =
-          data.details && data.details.length > 0
-            ? `${data.error || 'Schéma invalide'} : ${data.details[0]}`
-            : data.error || t('Import impossible.', 'تعذر الاستيراد.');
-        setError(msg);
+      const result = importLocalSubscribersPayload(
+        pin.trim(),
+        mode,
+        clientValidation.payload
+      );
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
 
-      const savedUrl = saveStoredPublicAppUrl(
-        data.appUrl || clientValidation.payload.appUrl
-      );
       setRawJsonText('');
       setSuccess(
         t(
-          `Import réussi : ${data.importedCount ?? data.codes.length} abonné(s) et URL de production restaurés.`,
-          `تم الاستيراد بنجاح: ${data.importedCount ?? data.codes.length} مشترك مع تحديث رابط النشر.`
+          `Import réussi : ${result.importedCount} abonné(s) et URL de production restaurés.`,
+          `تم الاستيراد بنجاح: ${result.importedCount} مشترك مع تحديث رابط النشر.`
         )
       );
       onImported({
-        appUrl: savedUrl,
-        codes: data.codes,
-        importedCount: data.importedCount ?? data.codes.length,
-        urlWasCleaned: Boolean(data.urlWasCleaned || clientValidation.urlWasCleaned),
+        appUrl: result.appUrl,
+        codes: result.codes,
+        importedCount: result.importedCount,
+        urlWasCleaned: Boolean(result.urlWasCleaned || clientValidation.urlWasCleaned),
       });
-    } catch {
-      setError(t('Erreur réseau.', 'خطأ في الاتصال.'));
     } finally {
       setImporting(false);
     }
@@ -379,7 +347,7 @@ export const SubscriberBackupModal: React.FC<SubscriberBackupModalProps> = ({
                 setError(null);
                 setSuccess(null);
               }}
-              placeholder='{"schemaVersion":"sk-kouzina-subscribers-v1","appUrl":"https://sk-kouzina.onrender.com/","subscribers":[...]}'
+              placeholder='{"schemaVersion":"sk-kouzina-subscribers-v1","appUrl":"https://sk-kouzina-site.onrender.com/","subscribers":[...]}'
               className="w-full p-2.5 text-[11px] font-mono bg-white border border-[#DCD9D0] rounded-lg focus:outline-none focus:border-[#9A6B32]"
             />
 
