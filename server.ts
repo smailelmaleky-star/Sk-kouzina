@@ -2819,21 +2819,27 @@ RÈGLE ABSOLUE ANTI-BLOCAGE : Ne renvoie JAMAIS un résultat vide s'il y a le mo
     res.json({ status: 'ok' });
   });
 
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndexPath = path.join(distDir, 'index.html');
+  const hasBuiltDist = fs.existsSync(distIndexPath);
   const shouldServeBuiltDist =
-    IS_PRODUCTION ||
-    process.env.RENDER === 'true' ||
-    (Boolean(process.env.DATABASE_URL) &&
-      fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html')));
+    hasBuiltDist &&
+    (IS_PRODUCTION ||
+      process.env.RENDER === 'true' ||
+      Boolean(process.env.DATABASE_URL));
 
   if (shouldServeBuiltDist) {
-    const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (req: Request, res: Response) => {
       if (req.path.startsWith('/api/')) {
         res.status(404).json({ error: 'API endpoint not found.' });
         return;
       }
-      res.sendFile(path.join(distDir, 'index.html'));
+      if (!fs.existsSync(distIndexPath)) {
+        res.status(503).send('Application build not found. Please run npm run build.');
+        return;
+      }
+      res.sendFile(distIndexPath);
     });
   } else {
     process.env.DISABLE_HMR = process.env.DISABLE_HMR || 'true';
