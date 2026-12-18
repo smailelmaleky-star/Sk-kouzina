@@ -30,6 +30,9 @@ export interface SubscriberCodeExportItem {
   accentColor?: string;
   accessCode?: string;
   expiresAt?: string | null;
+  allowDebitage?: boolean;
+  allowProfitCosts?: boolean;
+  allowTarifs?: boolean;
 }
 
 interface SubscriberBackupModalProps {
@@ -347,7 +350,7 @@ export const SubscriberBackupModal: React.FC<SubscriberBackupModalProps> = ({
                 setError(null);
                 setSuccess(null);
               }}
-              placeholder='{"schemaVersion":"sk-kouzina-subscribers-v1","appUrl":"https://sk-kouzina-site.onrender.com/","subscribers":[...]}'
+              placeholder='{"schemaVersion":"sk-kouzina-subscribers-v1","appUrl":"https://sk-kouzina-devis.onrender.com/","subscribers":[...]}'
               className="w-full p-2.5 text-[11px] font-mono bg-white border border-[#DCD9D0] rounded-lg focus:outline-none focus:border-[#9A6B32]"
             />
 

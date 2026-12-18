@@ -11,6 +11,11 @@ import {
   SubscriberBackupPayload,
   isValidIsoDateYyyyMmDd,
 } from './subscriberBackup';
+import {
+  SubscriberPermissionKey,
+  toggleSubscriberDebitage,
+  toggleSubscriberPermission,
+} from './authGate';
 
 export const DEFAULT_ADMIN_PIN = 'SK-ADMIN-2026';
 
@@ -26,6 +31,9 @@ export interface LocalSubscriberRecord {
   active: boolean;
   accentColor: string;
   expiresAt?: string | null;
+  allowDebitage: boolean;
+  allowProfitCosts: boolean;
+  allowTarifs: boolean;
   createdAt: string;
 }
 
@@ -35,6 +43,9 @@ export interface LocalAuthSession {
   subscriberId: string;
   subLabel?: string;
   accentColor?: string;
+  allowDebitage?: boolean;
+  allowProfitCosts?: boolean;
+  allowTarifs?: boolean;
   codeStamp?: string;
   createdAt: number;
 }
@@ -228,6 +239,10 @@ function normalizeStoredSubscriber(raw: unknown, index: number): LocalSubscriber
       ? obj.createdAt
       : new Date().toISOString();
 
+  const allowDebitage = Boolean(obj.allowDebitage);
+  const allowProfitCosts = Boolean(obj.allowProfitCosts);
+  const allowTarifs = Boolean(obj.allowTarifs);
+
   return {
     id,
     label,
@@ -235,6 +250,9 @@ function normalizeStoredSubscriber(raw: unknown, index: number): LocalSubscriber
     active,
     accentColor,
     expiresAt,
+    allowDebitage,
+    allowProfitCosts,
+    allowTarifs,
     createdAt,
   };
 }
@@ -276,6 +294,9 @@ export function createLocalSubscriber(input: {
   autoGenerate?: boolean;
   accentColor?: string;
   expiresAt?: string | null;
+  allowDebitage?: boolean;
+  allowProfitCosts?: boolean;
+  allowTarifs?: boolean;
 }):
   | { ok: true; code: LocalSubscriberRecord; plainCodeOnce: string }
   | { ok: false; error: string } {
@@ -344,6 +365,9 @@ export function createLocalSubscriber(input: {
     active: true,
     accentColor,
     expiresAt,
+    allowDebitage: Boolean(input.allowDebitage),
+    allowProfitCosts: Boolean(input.allowProfitCosts),
+    allowTarifs: Boolean(input.allowTarifs),
     createdAt: new Date().toISOString(),
   };
 
@@ -366,6 +390,9 @@ export function updateLocalSubscriber(
     newCode?: string;
     accentColor?: string;
     expiresAt?: string | null;
+    allowDebitage?: boolean;
+    allowProfitCosts?: boolean;
+    allowTarifs?: boolean;
   }
 ): { ok: true; code: LocalSubscriberRecord } | { ok: false; error: string } {
   const existing = listLocalSubscribers();
@@ -378,6 +405,15 @@ export function updateLocalSubscriber(
 
   if (typeof patch.active === 'boolean') {
     target.active = patch.active;
+  }
+  if (typeof patch.allowDebitage === 'boolean') {
+    target.allowDebitage = patch.allowDebitage;
+  }
+  if (typeof patch.allowProfitCosts === 'boolean') {
+    target.allowProfitCosts = patch.allowProfitCosts;
+  }
+  if (typeof patch.allowTarifs === 'boolean') {
+    target.allowTarifs = patch.allowTarifs;
   }
   if (typeof patch.label === 'string' && patch.label.trim()) {
     target.label = patch.label.trim().slice(0, 60);
@@ -428,6 +464,51 @@ export function updateLocalSubscriber(
     return { ok: false, error: 'Impossible de mettre à jour le stockage local.' };
   }
   return { ok: true, code: target };
+}
+
+export function setLocalSubscriberPermission(
+  subscriberId: string,
+  key: SubscriberPermissionKey,
+  enabled: boolean
+):
+  | { ok: true; subscribers: LocalSubscriberRecord[]; updated: LocalSubscriberRecord }
+  | { ok: false; error: string } {
+  const existing = listLocalSubscribers();
+  const found = existing.find((c) => c.id === subscriberId);
+  if (!found) {
+    return { ok: false, error: 'Abonné introuvable. / المشترك غير موجود.' };
+  }
+  const nextList = toggleSubscriberPermission(existing, subscriberId, key, enabled);
+  if (!saveLocalSubscribers(nextList)) {
+    return {
+      ok: false,
+      error: "Impossible de sauvegarder l'autorisation dans le navigateur.",
+    };
+  }
+  const updated = nextList.find((c) => c.id === subscriberId)!;
+  return { ok: true, subscribers: nextList, updated };
+}
+
+export function setLocalSubscriberDebitage(
+  subscriberId: string,
+  enabled: boolean
+):
+  | { ok: true; subscribers: LocalSubscriberRecord[]; updated: LocalSubscriberRecord }
+  | { ok: false; error: string } {
+  const existing = listLocalSubscribers();
+  const found = existing.find((c) => c.id === subscriberId);
+  if (!found) {
+    return { ok: false, error: 'Abonné introuvable. / المشترك غير موجود.' };
+  }
+  const nextList = toggleSubscriberDebitage(existing, subscriberId, enabled);
+  if (!saveLocalSubscribers(nextList)) {
+    return {
+      ok: false,
+      error: "Impossible de sauvegarder l'autorisation Débitage dans le navigateur.",
+    };
+  }
+  const updated = nextList.find((c) => c.id === subscriberId)!;
+  return { ok: true, subscribers: nextList, updated };
 }
 
 export function deleteLocalSubscriber(id: string): boolean {
@@ -521,6 +602,9 @@ export function loginLocalWithCode(rawCode: string):
       subscriberId: matched.id,
       subLabel: matched.label,
       accentColor: matched.accentColor,
+      allowDebitage: matched.allowDebitage === true,
+      allowProfitCosts: matched.allowProfitCosts === true,
+      allowTarifs: matched.allowTarifs === true,
       codeStamp: computeSimpleStamp(matched.accessCode),
       createdAt: Date.now(),
     },
@@ -533,16 +617,26 @@ export function verifyLocalSession(session: {
   token?: string;
   subLabel?: string;
   accentColor?: string;
+  allowDebitage?: boolean;
+  allowProfitCosts?: boolean;
+  allowTarifs?: boolean;
   codeStamp?: string;
 }):
-  | { valid: true; subLabel?: string; accentColor?: string }
+  | {
+      valid: true;
+      subLabel?: string;
+      accentColor?: string;
+      allowDebitage?: boolean;
+      allowProfitCosts?: boolean;
+      allowTarifs?: boolean;
+    }
   | {
       valid: false;
       reason: 'suspended' | 'revoked' | 'code_changed' | 'expired';
       error: string;
     } {
   if (session.role === 'admin') {
-    return { valid: true };
+    return { valid: true, allowDebitage: true, allowProfitCosts: true, allowTarifs: true };
   }
   const subId = session.subscriberId;
   if (!subId) {
@@ -592,6 +686,9 @@ export function verifyLocalSession(session: {
     valid: true,
     subLabel: entry.label,
     accentColor: entry.accentColor,
+    allowDebitage: entry.allowDebitage === true,
+    allowProfitCosts: entry.allowProfitCosts === true,
+    allowTarifs: entry.allowTarifs === true,
   };
 }
 
@@ -620,6 +717,9 @@ export function buildLocalSubscribersExportPayload(
     status: c.active ? 'active' : 'suspended',
     accentColor: c.accentColor,
     expiresAt: c.expiresAt || null,
+    allowDebitage: c.allowDebitage === true,
+    allowProfitCosts: c.allowProfitCosts === true,
+    allowTarifs: c.allowTarifs === true,
     createdAt: c.createdAt,
   }));
 
@@ -676,6 +776,18 @@ export function importLocalSubscribersPayload(
         prev?.accentColor ??
         pickNextSignatureColor(Array.from(byCodeLower.values()).map((c) => c.accentColor)),
       expiresAt: item.expiresAt || null,
+      allowDebitage:
+        typeof item.allowDebitage === 'boolean'
+          ? item.allowDebitage
+          : Boolean(prev?.allowDebitage),
+      allowProfitCosts:
+        typeof item.allowProfitCosts === 'boolean'
+          ? item.allowProfitCosts
+          : Boolean(prev?.allowProfitCosts),
+      allowTarifs:
+        typeof item.allowTarifs === 'boolean'
+          ? item.allowTarifs
+          : Boolean(prev?.allowTarifs),
       createdAt: item.createdAt || prev?.createdAt || new Date().toISOString(),
     };
     byCodeLower.set(codeKey, nextRec);

@@ -60,6 +60,7 @@ import { AccessGateView, AuthSession } from './components/AccessGateView';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { AdminPinModal } from './components/AdminPinModal';
 import {
+  LOCAL_SUBSCRIBERS_KEY,
   hasAnyActiveLocalSubscriber,
   isLocalAdminConfigured,
   verifyLocalSession,
@@ -245,16 +246,34 @@ export default function App() {
 
       const nextLabel = check.subLabel || current.subLabel;
       const nextColor = check.accentColor || current.accentColor;
-      if (nextLabel !== current.subLabel || nextColor !== current.accentColor) {
+      const nextAllowDebitage = check.allowDebitage === true;
+      const nextAllowProfitCosts = check.allowProfitCosts === true;
+      const nextAllowTarifs = check.allowTarifs === true;
+      if (
+        nextLabel !== current.subLabel ||
+        nextColor !== current.accentColor ||
+        nextAllowDebitage !== Boolean(current.allowDebitage) ||
+        nextAllowProfitCosts !== Boolean(current.allowProfitCosts) ||
+        nextAllowTarifs !== Boolean(current.allowTarifs)
+      ) {
         setAuthSession((prev) =>
           prev && prev.role === 'subscriber'
             ? {
                 ...prev,
                 subLabel: nextLabel,
                 accentColor: nextColor,
+                allowDebitage: nextAllowDebitage,
+                allowProfitCosts: nextAllowProfitCosts,
+                allowTarifs: nextAllowTarifs,
               }
             : prev
         );
+        setView((cur) => {
+          if (cur === 'debitage' && !nextAllowDebitage) return 'calculator';
+          if (cur === 'profitability' && !nextAllowProfitCosts) return 'calculator';
+          if (cur === 'tariffs' && !nextAllowTarifs) return 'calculator';
+          return cur;
+        });
       }
       return true;
     },
@@ -282,9 +301,15 @@ export default function App() {
     const handleFocusOrOnline = () => {
       void verifyActiveSession('background');
     };
+    const handleStorageChange = (ev: StorageEvent) => {
+      if (ev.key === LOCAL_SUBSCRIBERS_KEY) {
+        void verifyActiveSession('background');
+      }
+    };
 
     window.addEventListener('focus', handleFocusOrOnline);
     window.addEventListener('online', handleFocusOrOnline);
+    window.addEventListener('storage', handleStorageChange);
     document.addEventListener('visibilitychange', handleResumeCheck);
 
     const intervalId = window.setInterval(() => {
@@ -299,6 +324,7 @@ export default function App() {
     return () => {
       window.removeEventListener('focus', handleFocusOrOnline);
       window.removeEventListener('online', handleFocusOrOnline);
+      window.removeEventListener('storage', handleStorageChange);
       document.removeEventListener('visibilitychange', handleResumeCheck);
       window.clearInterval(intervalId);
     };
@@ -1613,6 +1639,7 @@ export default function App() {
           <DebitageView
             devis={devis}
             tariffs={tariffs}
+            isAdmin={isAdmin || Boolean(authSession?.allowProfitCosts)}
             subscriberAccentColor={subscriberAccentColor}
             subscriberLabel={subscriberLabel}
             onVerifyBeforeSensitiveAction={() => verifyActiveSession('sensitive')}

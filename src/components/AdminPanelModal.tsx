@@ -15,8 +15,11 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Scissors,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import {
@@ -35,8 +38,10 @@ import {
   getLocalAdminMasterCode,
   listLocalSubscribers,
   setLocalAdminMasterCode,
+  setLocalSubscriberPermission,
   updateLocalSubscriber,
 } from '../utils/localAuthStore';
+import type { SubscriberPermissionKey } from '../utils/authGate';
 import { forceUpdatePWAVersion } from '../utils/pwaUpdate';
 import { isValidIsoDateYyyyMmDd } from '../utils/subscriberBackup';
 import { SubscriberBackupModal } from './SubscriberBackupModal';
@@ -57,6 +62,9 @@ interface SubscriberCodeMeta {
   accentColor?: string;
   expiresAt?: string | null;
   accessCode?: string;
+  allowDebitage?: boolean;
+  allowProfitCosts?: boolean;
+  allowTarifs?: boolean;
 }
 
 interface AdminPanelModalProps {
@@ -97,6 +105,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
   const [newLabel, setNewLabel] = useState('');
   const [newCodeInput, setNewCodeInput] = useState('');
   const [newExpiresAt, setNewExpiresAt] = useState('');
+  const [newAllowDebitage, setNewAllowDebitage] = useState(false);
+  const [newAllowProfitCosts, setNewAllowProfitCosts] = useState(false);
+  const [newAllowTarifs, setNewAllowTarifs] = useState(false);
   const [newColorOverride, setNewColorOverride] = useState<string | null>(null);
   const [createdPlainCode, setCreatedPlainCode] = useState<string | null>(null);
   const [copiedBannerCode, setCopiedBannerCode] = useState(false);
@@ -216,6 +227,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
         autoGenerate,
         accentColor: effectiveNewColor,
         expiresAt: cleanExp || null,
+        allowDebitage: newAllowDebitage,
+        allowProfitCosts: newAllowProfitCosts,
+        allowTarifs: newAllowTarifs,
         code: !autoGenerate ? newCodeInput.trim() : undefined,
       });
       if (!result.ok) {
@@ -226,6 +240,9 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       setNewLabel('');
       setNewCodeInput('');
       setNewExpiresAt('');
+      setNewAllowDebitage(false);
+      setNewAllowProfitCosts(false);
+      setNewAllowTarifs(false);
       setNewColorOverride(null);
       setCreatedPlainCode(result.plainCodeOnce);
       setSuccessMsg(
@@ -247,6 +264,39 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
       return;
     }
     setCodes((prev) => prev.map((c) => (c.id === item.id ? result.code : c)));
+  };
+
+  const handleTogglePermission = (
+    item: SubscriberCodeMeta,
+    key: SubscriberPermissionKey
+  ) => {
+    setError(null);
+    setSuccessMsg(null);
+    const currentValue = item[key] === true;
+    const nextEnabled = !currentValue;
+    const result = setLocalSubscriberPermission(item.id, key, nextEnabled);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setCodes(result.subscribers);
+    const labels: Record<SubscriberPermissionKey, { fr: string; ar: string }> = {
+      allowDebitage: { fr: 'Débitage', ar: 'التقطيع (Débitage)' },
+      allowProfitCosts: { fr: 'الربح والتكاليف', ar: 'الربح والتكاليف' },
+      allowTarifs: { fr: 'التعريفات', ar: 'التعريفات' },
+    };
+    const meta = labels[key];
+    setSuccessMsg(
+      nextEnabled
+        ? t(
+            `« ${meta.fr} » activé pour « ${item.label} ».`,
+            `تم تفعيل « ${meta.ar} » لـ « ${item.label} » فقط.`
+          )
+        : t(
+            `« ${meta.fr} » masqué pour « ${item.label} ».`,
+            `تم إخفاء « ${meta.ar} » لـ « ${item.label} ».`
+          )
+    );
   };
 
   const handleUpdateColor = (item: SubscriberCodeMeta, hexColor: string) => {
@@ -623,6 +673,47 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="flex items-center justify-between gap-2 bg-white border border-[#E5E3DD] rounded-lg px-3 py-2 cursor-pointer">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1C1B18]">
+                  <Scissors className="w-3.5 h-3.5 text-[#9A6B32]" />
+                  <span>Débitage</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={newAllowDebitage}
+                  onChange={(e) => setNewAllowDebitage(e.target.checked)}
+                  className="w-4 h-4 accent-[#9A6B32] rounded cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2 bg-white border border-[#E5E3DD] rounded-lg px-3 py-2 cursor-pointer">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1C1B18]">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#9A6B32]" />
+                  <span>الربح والتكاليف</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={newAllowProfitCosts}
+                  onChange={(e) => setNewAllowProfitCosts(e.target.checked)}
+                  className="w-4 h-4 accent-[#9A6B32] rounded cursor-pointer"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-2 bg-white border border-[#E5E3DD] rounded-lg px-3 py-2 cursor-pointer">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1C1B18]">
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[#9A6B32]" />
+                  <span>التعريفات</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={newAllowTarifs}
+                  onChange={(e) => setNewAllowTarifs(e.target.checked)}
+                  className="w-4 h-4 accent-[#9A6B32] rounded cursor-pointer"
+                />
+              </label>
+            </div>
+
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
                 type="button"
@@ -782,6 +873,69 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                               );
                             }}
                           />
+                        </div>
+
+                        {/* Per-Subscriber 3 Independent Permission Switches (saved by subscriberId) */}
+                        <div className="pt-2.5 border-t border-[#F0EDE6] grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {(
+                            [
+                              {
+                                key: 'allowDebitage' as const,
+                                label: 'Débitage',
+                                icon: Scissors,
+                                enabled: item.allowDebitage === true,
+                              },
+                              {
+                                key: 'allowProfitCosts' as const,
+                                label: 'الربح والتكاليف',
+                                icon: TrendingUp,
+                                enabled: item.allowProfitCosts === true,
+                              },
+                              {
+                                key: 'allowTarifs' as const,
+                                label: 'التعريفات',
+                                icon: SlidersHorizontal,
+                                enabled: item.allowTarifs === true,
+                              },
+                            ] as const
+                          ).map((perm) => {
+                            const Icon = perm.icon;
+                            return (
+                              <button
+                                key={perm.key}
+                                type="button"
+                                role="switch"
+                                aria-checked={perm.enabled}
+                                onClick={() => handleTogglePermission(item, perm.key)}
+                                className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+                                  perm.enabled
+                                    ? 'bg-[#F0FDF4] border-[#86EFAC] text-[#166534]'
+                                    : 'bg-[#FAF9F6] border-[#E5E3DD] text-[#57534A] hover:border-[#9A6B32]'
+                                }`}
+                              >
+                                <span className="inline-flex items-center gap-1.5 truncate">
+                                  <Icon
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      perm.enabled ? 'text-[#16A34A]' : 'text-[#9A958A]'
+                                    }`}
+                                  />
+                                  <span className="truncate">{perm.label}</span>
+                                </span>
+                                <span
+                                  dir="ltr"
+                                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                    perm.enabled ? 'bg-[#16A34A]' : 'bg-[#D6D3C9]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                                      perm.enabled ? 'translate-x-4.5' : 'translate-x-1'
+                                    }`}
+                                  />
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
 
                         {/* Secondary Management Row: Color selector + Change Code + Suspend + Delete */}

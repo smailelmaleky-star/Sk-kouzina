@@ -1,9 +1,11 @@
-export const FALLBACK_PUBLIC_APP_URL = 'https://sk-kouzina-site.onrender.com/';
+export const FALLBACK_PUBLIC_APP_URL = 'https://sk-kouzina-devis.onrender.com/';
 export const ADMIN_PUBLIC_URL_STORAGE_KEY = 'sk_admin_public_app_url';
 
 const LEGACY_DEFAULT_URLS = new Set([
   'https://sk-kouzina.onrender.com',
   'https://sk-kouzina.onrender.com/',
+  'https://sk-kouzina-site.onrender.com',
+  'https://sk-kouzina-site.onrender.com/',
   'https://skkouzina.ma',
   'https://skkouzina.ma/',
   'https://www.skkouzina.ma',
@@ -52,7 +54,11 @@ function isLegacyDefaultUrl(rawUrl: string): boolean {
   const lower = rawUrl.trim().toLowerCase();
   if (!lower) return false;
   if (LEGACY_DEFAULT_URLS.has(lower)) return true;
-  return lower.includes('skkouzina.ma') || lower.includes('://sk-kouzina.onrender.com');
+  return (
+    lower.includes('skkouzina.ma') ||
+    lower.includes('://sk-kouzina.onrender.com') ||
+    lower.includes('://sk-kouzina-site.onrender.com')
+  );
 }
 
 export interface SanitizeUrlResult {

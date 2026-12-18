@@ -50,7 +50,7 @@ const SUBSCRIBER_PALETTE = [
   '#6D28D9',
 ] as const;
 
-const FALLBACK_PUBLIC_APP_URL = 'https://sk-kouzina-site.onrender.com/';
+const FALLBACK_PUBLIC_APP_URL = 'https://sk-kouzina-devis.onrender.com/';
 const BLOCKED_APP_URL_PATTERNS = [
   'aistudio.google.com',
   'ai.studio',

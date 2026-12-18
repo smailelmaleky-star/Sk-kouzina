@@ -63,6 +63,7 @@ import { SignatureAccentBar, SignatureColorDot } from './SignatureAccent';
 interface DebitageViewProps {
   devis: DevisDocument;
   tariffs: TariffCatalog;
+  isAdmin?: boolean;
   subscriberAccentColor?: string;
   subscriberLabel?: string;
   onVerifyBeforeSensitiveAction?: () => Promise<boolean>;
@@ -78,6 +79,7 @@ const SHEET_PRESETS = [
 export const DebitageView: React.FC<DebitageViewProps> = ({
   devis,
   tariffs,
+  isAdmin = true,
   subscriberAccentColor,
   subscriberLabel,
   onVerifyBeforeSensitiveAction,
@@ -96,9 +98,9 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
   const caissonOverrides = debitageState.caissonOverrides ?? {};
   const doorOverrides = debitageState.doorOverrides ?? {};
 
-  const panelPriceMad = Math.max(0, settings.panelPriceMad ?? 0);
-  const chantPricePerMlMad = Math.max(0, settings.chantPricePerMlMad ?? 0);
-  const hasMaterialPrices = panelPriceMad > 0 || chantPricePerMlMad > 0;
+  const panelPriceMad = isAdmin ? Math.max(0, settings.panelPriceMad ?? 0) : 0;
+  const chantPricePerMlMad = isAdmin ? Math.max(0, settings.chantPricePerMlMad ?? 0) : 0;
+  const hasMaterialPrices = isAdmin && (panelPriceMad > 0 || chantPricePerMlMad > 0);
 
   // Always derive cards live from devis.caissons & devis.doors
   const caissonCards = useMemo(
@@ -906,41 +908,47 @@ export const DebitageView: React.FC<DebitageViewProps> = ({
             />
           </div>
 
-          <div>
-            <label className="block text-[11px] font-medium text-[#9A6B32] mb-1">
-              {t('Prix du panneau (DH)', 'ثمن اللوح (درهم)')}
-            </label>
-            <NumericInput
-              min={0}
-              minOnBlur={0}
-              fallbackOnBlur={0}
-              value={settings.panelPriceMad ?? 0}
-              onChange={(val) => updateSettings({ panelPriceMad: val })}
-              className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-[#FAF9F6] border border-[#C49A5C]/60 rounded-md focus:outline-none focus:border-[#9A6B32]"
-            />
-          </div>
+          {isAdmin && (
+            <>
+              <div>
+                <label className="block text-[11px] font-medium text-[#9A6B32] mb-1">
+                  {t('Prix du panneau (DH)', 'ثمن اللوح (درهم)')}
+                </label>
+                <NumericInput
+                  min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
+                  value={settings.panelPriceMad ?? 0}
+                  onChange={(val) => updateSettings({ panelPriceMad: val })}
+                  className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-[#FAF9F6] border border-[#C49A5C]/60 rounded-md focus:outline-none focus:border-[#9A6B32]"
+                />
+              </div>
 
-          <div>
-            <label className="block text-[11px] font-medium text-[#9A6B32] mb-1">
-              {t('Prix Chant PVC / ml (DH)', 'ثمن البانضة شون / م (درهم)')}
-            </label>
-            <NumericInput
-              min={0}
-              minOnBlur={0}
-              fallbackOnBlur={0}
-              value={settings.chantPricePerMlMad ?? 0}
-              onChange={(val) => updateSettings({ chantPricePerMlMad: val })}
-              className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-[#FAF9F6] border border-[#C49A5C]/60 rounded-md focus:outline-none focus:border-[#9A6B32]"
-            />
-          </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#9A6B32] mb-1">
+                  {t('Prix Chant PVC / ml (DH)', 'ثمن البانضة شون / م (درهم)')}
+                </label>
+                <NumericInput
+                  min={0}
+                  minOnBlur={0}
+                  fallbackOnBlur={0}
+                  value={settings.chantPricePerMlMad ?? 0}
+                  onChange={(val) => updateSettings({ chantPricePerMlMad: val })}
+                  className="w-full px-3 py-1.5 text-sm font-mono tabular-nums bg-[#FAF9F6] border border-[#C49A5C]/60 rounded-md focus:outline-none focus:border-[#9A6B32]"
+                />
+              </div>
+            </>
+          )}
         </div>
 
-        <p className="text-[11px] text-[#6E6A61]">
-          {t(
-            'Optionnel : renseignez le prix d’un panneau (DH) et du Chant PVC (DH/ml) pour estimer le coût matière par caisson et du projet (strictement interne atelier, jamais affiché sur le Devis Client ni le Contrat).',
-            'اختياري: أدخل ثمن اللوح الواحد (درهم) وثمن البانضة شون للمتر (درهم/م) لحساب تكلفة المواد لكل صندوق وللمشروع بالكامل (خاص بالورشة فقط، لا يظهر أبداً في الدوفي أو العقد).'
-          )}
-        </p>
+        {isAdmin && (
+          <p className="text-[11px] text-[#6E6A61]">
+            {t(
+              'Optionnel : renseignez le prix d’un panneau (DH) et du Chant PVC (DH/ml) pour estimer le coût matière par caisson et du projet (strictement interne atelier, jamais affiché sur le Devis Client ni le Contrat).',
+              'اختياري: أدخل ثمن اللوح الواحد (درهم) وثمن البانضة شون للمتر (درهم/م) لحساب تكلفة المواد لكل صندوق وللمشروع بالكامل (خاص بالورشة فقط، لا يظهر أبداً في الدوفي أو العقد).'
+            )}
+          </p>
+        )}
       </section>
 
       {/* Screen-only Add Manual Piece Panel */}
